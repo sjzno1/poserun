@@ -1,14 +1,23 @@
 """Additive routes; no dependency on the video inference stack. AGPL-3.0"""
 import re
+from datetime import date
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .weekly_report import weekly_report, DEFAULT_ZONE
+from .share_card import ShareSourceDenied, render_share_card_svg, share_card_source_allowed
 from .training_stats import training_stats
 from .running_store import DeviceSourceError
-from flask import Blueprint, current_app, g, jsonify, request
-from .fit_import import MAX_FIT_BYTES
+from .module_settings import FLAGS, module_enabled
+from flask import Blueprint, current_app, g, jsonify, request, send_file
+from .fit_import import MAX_FIT_BYTES, RUNNING_SUB_SPORTS
+from .subtype_backfill import backfill_subtypes, DEFAULT_BACKFILL_LIMIT, MAX_BACKFILL_LIMIT
+from .health_shards import (fetch_health_shards, date_range, DEFAULT_FETCH_DAYS,
+                            MAX_FETCH_DAYS, HEALTH_METRIC_LABELS, clean_garmin_date)
+from .garmin_sync import (SyncConnectionExpired, SyncCoolingDown, SyncNotConnected,
+                          SyncBudgetExhausted, SyncFailure)
 from .track_import import parse_upload
-from .track_map import extract_track_points, simplify_track
+from .track_map import extract_track_points, simplify_track, build_metric_samples
 from .export_data import export_activities, build_csv, build_json, dumps_json
+from .zone_analysis import activity_zones, zone_trend, ZONE_KINDS
 from measurement_safety import finite
 
 MANUAL_EVIDENCE = '手工记录：跑者自填，未核验'
@@ -36,6 +45,20 @@ def make_blueprint(store):
         if not getattr(g, 'current_user', None):
             return jsonify(error='请先登录'), 401
 
+    @bp.get('/modules')
+    def modules():
+        return jsonify(modules={key: module_enabled(key) for key, flag in FLAGS.items() if current_app.config[flag]})
+
+    @bp.put('/modules/<key>')
+    def set_module(key):
+        if key not in FLAGS or not current_app.config[FLAGS[key]]:
+            return jsonify(error='模块不可用'), 404
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) != {'enabled'} or type(data['enabled']) is not bool:
+            return jsonify(error='需要布尔值 enabled'), 400
+        current_app.extensions['module_preferences'].set_enabled(g.current_user['id'], key, data['enabled'])
+        return jsonify(enabled=data['enabled'])
+
     @bp.get('/activities')
     def activities():
         try:
@@ -43,8 +66,25 @@ def make_blueprint(store):
             offset = max(int(request.args.get('offset',0)),0)
         except ValueError:
             return jsonify(error='分页参数无效'), 400
-        return jsonify(activities=store.activities(g.current_user['id'],limit,offset),limit=limit,offset=offset,
-                       track_map_enabled=current_app.config['TRACK_MAP_ENABLED'])
+        # 切片B：subtype 筛选（旗标门控；关＝参数完全忽略，零行为变化）。
+        subtype = None
+        if current_app.config['SUBTYPE_BACKFILL_ENABLED']:
+            raw_subtype = request.args.get('subtype')
+            if raw_subtype not in (None, '', 'all'):
+                if raw_subtype != 'unclassified' and raw_subtype not in RUNNING_SUB_SPORTS:
+                    return jsonify(error='未知的 subtype 筛选值'), 400
+                subtype = raw_subtype
+        # ②地图维度：has_track 旗标仅当 TRACK_MAP_ENABLED 开才计算（关＝列表形状与既有逐字节一致，零行为变化）。
+        track_enabled = bool(current_app.config['TRACK_MAP_ENABLED'])
+        rows = store.activities(g.current_user['id'], limit, offset, subtype=subtype,
+                                with_track_flags=track_enabled)
+        return jsonify(activities=rows,limit=limit,offset=offset,
+                       track_map_enabled=track_enabled,
+                       facet_charts_enabled=current_app.config['FACET_CHARTS_ENABLED'],
+                       zones_enabled=current_app.config['ZONES_ENABLED'],
+                       garmin_zip_import_enabled=current_app.config['GARMIN_ZIP_IMPORT_ENABLED'],
+                       share_card_enabled=module_enabled('share_card'),
+                       subtype_filter_enabled=bool(current_app.config['SUBTYPE_BACKFILL_ENABLED']))
 
     @bp.get('/activities/<int:aid>')
     def detail(aid):
@@ -52,8 +92,166 @@ def make_blueprint(store):
         if activity is None:
             return jsonify(error='活动不存在'), 404
         evidence = MANUAL_EVIDENCE if activity['source'] == 'manual' else IMPORT_EVIDENCE
+        if module_enabled('share_card'):
+            activity['share_card_source_allowed'] = share_card_source_allowed(activity['source'])
         laps = store.activity_laps(g.current_user['id'], aid) or []
         return jsonify(activity=activity, laps=laps, evidence_status=evidence, score=None)
+
+    @bp.post('/subtype/backfill')
+    def subtype_backfill():
+        """切片B：subtype 历史回填（旗标门控，关＝404＝零行为变化）。
+        只填 subtype IS NULL 且带 garmin_activity_id 的本人行（经切片A 下载通道重取
+        sub_sport，计日预算）；绝不覆盖已有值、绝不推断；幂等（重跑 checked=0）。"""
+        if not current_app.config['SUBTYPE_BACKFILL_ENABLED']:
+            return jsonify(error='subtype 回填未开启'), 404
+        data = request.get_json(silent=True)
+        if data is None:
+            data = {}
+        if not isinstance(data, dict):
+            return jsonify(error='需要 JSON 对象'), 400
+        limit = DEFAULT_BACKFILL_LIMIT
+        if 'limit' in data:
+            v = data['limit']
+            if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= MAX_BACKFILL_LIMIT:
+                return jsonify(error='limit 须为 1..%d 的整数' % MAX_BACKFILL_LIMIT), 400
+            limit = v
+        vault = current_app.extensions.get('running_garmin_vault')
+        if vault is None:
+            return jsonify(error='钥匙库不可用'), 503
+        try:
+            result = backfill_subtypes(current_app, store, g.current_user['id'], vault, limit=limit)
+        except SyncNotConnected:
+            return jsonify(error='尚未连接'), 409
+        except SyncConnectionExpired:
+            return jsonify(error='连接已过期，请续期'), 409
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        except SyncCoolingDown:
+            return jsonify(error='同步冷却中，请稍后再试'), 429
+        if result['checked'] == 0 and result['budget_exhausted']:
+            return jsonify(error='今日佳明调用预算已用尽（100 次/天），请明天再试'), 429
+        return jsonify(**result, notice='仅填 subtype 为空的带佳明 ID 历史行；不覆盖已有值、不推断。')
+
+    # ---- 切片C：健康分片（旗标门控，关＝404＋零行为变化） ----
+
+    def _health_flag_off():
+        return jsonify(error='健康分片未开启'), 404
+
+    @bp.get('/health-shards')
+    def health_shards_read():
+        """读本人健康分片（owner 作用域）。?range=YYYY-MM-DD..YYYY-MM-DD 或 ?range=Nd（近 N 天，
+        默认近 7 天）。旗标关＝404。返回按日聚合的分片＋指标中文标签。"""
+        if not current_app.config['GARMIN_HEALTH_SHARDS_ENABLED']:
+            return _health_flag_off()
+        raw = request.args.get('range')
+        try:
+            if raw is None or raw == '':
+                dates = date_range(None, DEFAULT_FETCH_DAYS)
+                start, end = dates[0], dates[-1]
+            elif raw.endswith('d') and raw[:-1].isdigit():
+                days = int(raw[:-1])
+                if not 1 <= days <= MAX_FETCH_DAYS:
+                    return jsonify(error='range 天数须为 1..%d' % MAX_FETCH_DAYS), 400
+                dates = date_range(None, days)
+                start, end = dates[0], dates[-1]
+            elif '..' in raw:
+                start_s, end_s = raw.split('..', 1)
+                start = clean_garmin_date(start_s)
+                end = clean_garmin_date(end_s)
+                if start > end:
+                    return jsonify(error='range 起始日期不能晚于结束日期'), 400
+            else:
+                return jsonify(error='range 须为 YYYY-MM-DD..YYYY-MM-DD 或 Nd'), 400
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        shards = store.health_shards(g.current_user['id'], start_date=start, end_date=end)
+        # 按日聚合：{date: {metric: value}}
+        by_date = {}
+        for s in shards:
+            by_date.setdefault(s['garmin_date'], {})[s['metric']] = s['value']
+        return jsonify(
+            start=start, end=end,
+            days=sorted(by_date.keys()),
+            shards=by_date,
+            metric_labels=HEALTH_METRIC_LABELS,
+            evidence='佳明健康数据 · 未核验 · 非诊断',
+        )
+
+    @bp.post('/health-shards/fetch')
+    def health_shards_fetch():
+        """拉取并入库健康分片（经既有 adapter，按指标分服务端点逐指标拉取）。
+        旗标关＝404。body：{days:N} 或 {from,to} 或 {dates:[..]}（1..31 天）。
+        端点契约以官方 garmin/connect-personal-api-python 源码为准（2026-11-27 核验）。"""
+        if not current_app.config['GARMIN_HEALTH_SHARDS_ENABLED']:
+            return _health_flag_off()
+        data = request.get_json(silent=True)
+        if data is None:
+            data = {}
+        if not isinstance(data, dict):
+            return jsonify(error='需要 JSON 对象'), 400
+        try:
+            if 'dates' in data:
+                dates = list(data['dates'])
+                if not dates or not all(isinstance(d, str) for d in dates):
+                    return jsonify(error='dates 须为非空 ISO 日期字符串数组'), 400
+            elif 'from' in data and 'to' in data:
+                s = clean_garmin_date(data['from'])
+                e = clean_garmin_date(data['to'])
+                if s > e:
+                    return jsonify(error='from 不能晚于 to'), 400
+                dates = date_range(e, (date.fromisoformat(e) - date.fromisoformat(s)).days + 1)
+            elif 'days' in data:
+                days = data['days']
+                if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= MAX_FETCH_DAYS:
+                    return jsonify(error='days 须为 1..%d 的整数' % MAX_FETCH_DAYS), 400
+                dates = date_range(None, days)
+            else:
+                dates = date_range(None, DEFAULT_FETCH_DAYS)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        vault = current_app.extensions.get('running_garmin_vault')
+        if vault is None:
+            return jsonify(error='钥匙库不可用'), 503
+        try:
+            result = fetch_health_shards(current_app, store, g.current_user['id'], vault, dates)
+        except SyncNotConnected:
+            return jsonify(error='尚未连接'), 409
+        except SyncConnectionExpired:
+            return jsonify(error='连接已过期，请续期'), 409
+        except SyncCoolingDown:
+            return jsonify(error='同步冷却中，请稍后再试'), 429
+        except SyncBudgetExhausted:
+            return jsonify(error='今日佳明调用预算已用尽（100 次/天），请明天再试'), 429
+        except (SyncFailure, ValueError) as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(**result, notice='健康数据未核验、非诊断；按指标分服务端点（官方 SDK 契约）。')
+
+    @bp.get('/activities/<int:aid>/share-card')
+    def activity_share_card(aid):
+        """④脱敏分享卡：白名单字段 SVG，仅本人本地下载；旗标默认关 404。
+
+        无状态生成（零写库）；不建分享令牌/公开 URL/短链；demo 来源拒绝。
+        """
+        if not module_enabled('share_card'):
+            return jsonify(error='分享卡未开启'), 404
+        activity = store.activity(g.current_user['id'], aid)
+        if activity is None:
+            return jsonify(error='活动不存在'), 404
+        zone = request.args.get('timezone', DEFAULT_ZONE)
+        try:
+            ZoneInfo(zone)
+        except (ZoneInfoNotFoundError, ValueError):
+            return jsonify(error='未知时区'), 400
+        if activity.get('source') == 'demo':
+            return jsonify(error='演示数据不生成分享卡'), 400
+        try:
+            svg = render_share_card_svg(activity, zone=zone)
+        except ShareSourceDenied as exc:
+            return jsonify(error=str(exc)), 403, {'Cache-Control': 'no-store'}
+        resp = current_app.response_class(svg, content_type='image/svg+xml; charset=utf-8')
+        resp.headers['Content-Disposition'] = 'attachment; filename="poserun-share-card.svg"'
+        resp.headers['Cache-Control'] = 'no-store'
+        return resp
 
     @bp.post('/activities/import')
     def import_activity():
@@ -75,16 +273,71 @@ def make_blueprint(store):
             row, created = store.add(g.current_user['id'], activity, laps)
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
-        if created and current_app.config['TRACK_MAP_ENABLED']:
-            # additive best-effort：仅新导入存抽稀轨迹；原始文件不落盘；失败不影响摘要。
+        if created and (current_app.config['TRACK_MAP_ENABLED'] or current_app.config['FACET_CHARTS_ENABLED']
+                        or current_app.config['ZONES_ENABLED']):
+            # additive best-effort：仅新导入存抽稀轨迹/指标序列；原始文件不落盘；失败不影响摘要。
             try:
-                points = simplify_track(extract_track_points(upload.filename, raw))
-                if len(points) >= 2:
-                    store.save_track(g.current_user['id'], row['id'], points)
+                raw_points = extract_track_points(upload.filename, raw)
+                if current_app.config['TRACK_MAP_ENABLED']:
+                    points = simplify_track(raw_points)
+                    if len(points) >= 2:
+                        store.save_track(g.current_user['id'], row['id'], points)
+                if current_app.config['FACET_CHARTS_ENABLED'] or current_app.config['ZONES_ENABLED']:
+                    samples = build_metric_samples(raw_points)
+                    if len(samples) >= 2:
+                        store.save_metrics(g.current_user['id'], row['id'], samples)
             except ValueError:
                 pass
         laps_out = store.activity_laps(g.current_user['id'], row['id']) or []
         return jsonify(activity=row, laps=laps_out, duplicate=not created), 201 if created else 200
+
+    # ---- 佳明数据导出 ZIP 全量导入（P3 缺口批切片⑩）：旗标门控、内存零拷贝、后台 job ----
+    # 真实导出 ZIP 的活动 FIT 在嵌套 zip（DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_*_Part*.zip）；
+    # 万级文件同步会超时 → POST 建 job 返回 202+job_id，后台线程逐 FIT 全量入库（摘要＋laps＋GPS＋指标）；
+    # GET 查进度（owner 隔离，仅会话 uid，?owner= 伪造无效）；旗标关 → 404（零行为变化）。
+
+    @bp.post('/activities/import-garmin-zip')
+    def import_garmin_zip():
+        """安全预检（内存，不落盘）→ 建 job → 后台线程处理 → 202+job_id。
+        同 uid 进行中任务重复提交 → 409（明确策略：拒绝，不排队）。"""
+        if not current_app.config['GARMIN_ZIP_IMPORT_ENABLED']:
+            return jsonify(error='佳明 ZIP 导入未开启'), 404
+        upload = request.files.get('file')
+        if not upload or not upload.filename:
+            return jsonify(error='请选择佳明导出 ZIP 文件'), 400
+        if not upload.filename.lower().endswith('.zip'):
+            return jsonify(error='仅支持 .zip 文件'), 400
+        max_bytes = current_app.config['GARMIN_ZIP_MAX_BYTES']
+        raw = upload.read(max_bytes + 1)
+        if not raw:
+            return jsonify(error='ZIP 文件为空'), 400
+        if len(raw) > max_bytes:
+            return jsonify(error='ZIP 超过大小上限，已拒绝'), 400
+        from .garmin_zip_import import GarminZipError, scan_garmin_zip, start_import_job
+        try:
+            fits, _skipped = scan_garmin_zip(raw, max_bytes=max_bytes, read_fit=False)
+        except GarminZipError as exc:
+            return jsonify(error=str(exc)), 400
+        if not fits:
+            return jsonify(error='ZIP 中未找到可导入的 .fit 文件'), 400
+        uid = g.current_user['id']                     # 仅会话 uid；客户端 owner/user_id 一律不接受
+        if store.active_garmin_job(uid) is not None:
+            return jsonify(error='已有导入任务进行中，请完成后再试'), 409
+        flags = {'track': current_app.config['TRACK_MAP_ENABLED'],
+                 'facets': current_app.config['FACET_CHARTS_ENABLED'],
+                 'zones': current_app.config['ZONES_ENABLED']}
+        job_id = start_import_job(store, uid, raw, flags, max_bytes=max_bytes)
+        return jsonify(job_id=job_id), 202
+
+    @bp.get('/activities/import-garmin-zip/<job_id>')
+    def garmin_zip_job(job_id):
+        """查导入任务进度/结果（仅本人 uid 可读；旗标关 → 404）。"""
+        if not current_app.config['GARMIN_ZIP_IMPORT_ENABLED']:
+            return jsonify(error='佳明 ZIP 导入未开启'), 404
+        job = store.get_garmin_job(g.current_user['id'], job_id)
+        if job is None:
+            return jsonify(error='导入任务不存在'), 404
+        return jsonify(job=job)
 
     @bp.get('/activities/<int:aid>/track')
     def activity_track(aid):
@@ -95,7 +348,270 @@ def make_blueprint(store):
         if activity is None:
             return jsonify(error='活动不存在'), 404
         track = store.activity_track(g.current_user['id'], aid)
-        return jsonify(activity=activity, track=track, has_track=track is not None)
+        return jsonify(activity=activity, track=track, has_track=track is not None,
+                       saved_routes_enabled=current_app.config['SAVED_ROUTES_ENABLED'])
+
+    @bp.get('/activities/<int:aid>/facets')
+    def activity_facets(aid):
+        """P2 切片③：配速/心率/步频/海拔四联分面图数据。仅本人未软删活动；开关关→404。
+
+        无指标（旧活动/手工）→ has_metrics=False 优雅降级；海拔可沿用轨迹点（track）。
+        只读 GET：device-source 活动本人可读（与 track 同口径）；?owner= 伪造无效（仅会话 uid）。
+        """
+        if not current_app.config['FACET_CHARTS_ENABLED']:
+            return jsonify(error='分面图未开启'), 404
+        activity = store.activity(g.current_user['id'], aid)
+        if activity is None:
+            return jsonify(error='活动不存在'), 404
+        metrics = store.activity_metrics(g.current_user['id'], aid)
+        track = store.activity_track(g.current_user['id'], aid)
+        return jsonify(activity=activity, metrics=metrics, has_metrics=metrics is not None,
+                       axis='distance', track=track,
+                       evidence_status='本人导入逐点指标 · 未核验', score=None)
+
+    # ---- 区间阈值与统计（P2 缺口批切片⑥）：ZONES_ENABLED 默认关；owner-scoped；no-store（全局）----
+    # 阈值由本人定义并版本化（append-only）；算法不生成阈值、不评分。'device 403' 同切片③口径：
+    # device-source(fit/garmin) 活动读取允许、变更仍 403（既有 DeviceSourceError 门，非新增 auth）。
+
+    @bp.get('/zones/thresholds')
+    def zones_thresholds_list():
+        if not current_app.config['ZONES_ENABLED']:
+            return jsonify(error='区间功能未启用'), 404
+        uid = g.current_user['id']                 # 仅会话 uid；?owner= 伪造无效（不读取）
+        kind = request.args.get('kind')
+        if kind is not None and kind not in ZONE_KINDS:
+            return jsonify(error='阈值类型须为 hr 或 pace'), 400
+        return jsonify(thresholds=store.zone_thresholds(uid, kind))
+
+    @bp.post('/zones/thresholds')
+    def zones_thresholds_save():
+        if not current_app.config['ZONES_ENABLED']:
+            return jsonify(error='区间功能未启用'), 404
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error='请求体无效'), 400
+        try:
+            thr = store.save_zone_thresholds(g.current_user['id'], body.get('kind'),
+                                             body.get('boundaries'), effective_from=body.get('effective_from'))
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(threshold=thr), 201
+
+    @bp.get('/activities/<int:aid>/zones')
+    def activity_zones_view(aid):
+        if not current_app.config['ZONES_ENABLED']:
+            return jsonify(error='区间功能未启用'), 404
+        uid = g.current_user['id']
+        activity = store.activity(uid, aid)        # owner-scoped：非本人/软删 → None → 404
+        if activity is None:
+            return jsonify(error='活动不存在'), 404
+        result = activity_zones(store, uid, activity)
+        result['activity'] = {k: activity.get(k) for k in
+                              ('id', 'start_time', 'sport', 'distance_m', 'duration_s', 'source', 'device')}
+        return jsonify(result)
+
+    @bp.get('/zones/trend')
+    def zones_trend_view():
+        if not current_app.config['ZONES_ENABLED']:
+            return jsonify(error='区间功能未启用'), 404
+        kind = request.args.get('kind', 'hr')
+        if kind not in ZONE_KINDS:
+            return jsonify(error='阈值类型须为 hr 或 pace'), 400
+        raw = request.args.get('limit', '90')
+        if not re.fullmatch(r'[0-9]+', raw):
+            return jsonify(error='limit 须为 1..365 的整数'), 400
+        limit = int(raw)
+        if not 1 <= limit <= 365:
+            return jsonify(error='limit 须为 1..365 的整数'), 400
+        return jsonify(zone_trend(store, g.current_user['id'], kind, limit=limit))
+
+    @bp.get('/training-advice')
+    def training_advice_view():
+        """P3 缺口批切片⑦：规则模板训练建议（确定性纯规则，无模型/无 LLM）。
+
+        复用 build_load/zone_trend/training_stats 的本人输出做规则组合；
+        数字忠实/引用存在/不诊断/无输入不推断（见 training_advice 模块契约）。
+        2.18.0 additive 解释层（advice_explain）：每条 advice 加 why（trigger 原样引用
+        evidence＋reading 模板句＋refs）；顶层加 recovery_context（本人 health_shards
+        近 7 天，无数据字段 null 不推断）＋explanation_version。复用本端点既有旗标。
+        C.2 急停：POSE_AI_DISABLED=1 时本端点无条件 404（优先于建议旗标与 owner 偏好）。
+        """
+        if current_app.config['POSE_AI_DISABLED'] or \
+                not current_app.config['TRAINING_ADVICE_ENABLED']:
+            return jsonify(error='训练建议未启用'), 404
+        raw = request.args.get('days', '90')
+        if not re.fullmatch(r'[0-9]+', raw):
+            return jsonify(error='days 须为 7..365 的整数'), 400
+        days = int(raw)
+        if not 7 <= days <= 365:
+            return jsonify(error='days 须为 7..365 的整数'), 400
+        from datetime import datetime, timedelta, timezone as _tz
+        from .training_advice import training_advice
+        from .advice_explain import explain_advice, recovery_context_from_shards, RECOVERY_WINDOW_DAYS
+        uid = g.current_user['id']
+        # 仅会话 uid；?owner= 伪造参数一律忽略（owner-scoped）。
+        result = training_advice(store, uid, days=days)
+        # 恢复上下文：本人 health_shards 近 7 天（既有 store 读接口；空表→全 null 不推断）。
+        end_date = datetime.now(_tz(timedelta(hours=8))).date()
+        shards = store.health_shards(
+            uid, start_date=(end_date - timedelta(days=RECOVERY_WINDOW_DAYS - 1)).isoformat(),
+            end_date=end_date.isoformat())
+        return jsonify(explain_advice(result, recovery=recovery_context_from_shards(
+            shards, end_date=end_date.isoformat())))
+
+    # ---- 可调整训练计划草案（P3 缺口批切片⑨）：旗标门控、仅会话 uid、确定性纯规则 ----
+    # 生成不落库（GET 即时计算）；保存是显式 PUT（新版本，旧版保留可追溯）；
+    # 确认置 confirmed；撤销软删当前版本回退上一版（行保留可审计）。
+
+    @bp.get('/plan')
+    def plan_view():
+        """生成/读取当前草案：有已保存版本 → 读取；无 → 按当前数据即时生成（不落库）。"""
+        if not current_app.config['TRAINING_PLAN_ENABLED']:
+            return jsonify(error='训练计划未启用'), 404
+        from .training_plan import training_plan
+        uid = g.current_user['id']                   # 仅会话 uid；?owner= 伪造无效（不读取）
+        saved = store.current_plan(uid)
+        if saved is not None:
+            return jsonify(enabled=True, saved=True, version=saved['version'],
+                           status=saved['status'], plan=saved['plan'], diff=saved['diff'],
+                           versions=store.plan_versions(uid))
+        generated = training_plan(store, uid)
+        return jsonify(enabled=True, saved=False, version=None, status=None,
+                       plan=generated, diff=[], versions=store.plan_versions(uid))
+
+    @bp.put('/plan')
+    def plan_save():
+        """保存用户调整为新版本（版本单调递增；diff 相对上一版本）。首版 201。"""
+        if not current_app.config['TRAINING_PLAN_ENABLED']:
+            return jsonify(error='训练计划未启用'), 404
+        from datetime import datetime, timezone as _tz
+        from .training_plan import training_plan, validate_plan_content, plan_diff
+        uid = g.current_user['id']
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(error='请求体无效'), 400
+        try:
+            content = validate_plan_content(data.get('week_start'),
+                                            data.get('volume_target_km'), data.get('days'))
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        current = store.current_plan(uid)
+        if current is not None:
+            base_plan = current['plan']
+            diff = plan_diff(current['plan'], content)
+        else:
+            base_plan = training_plan(store, uid)   # 元数据（evidence/assumptions）取当前数据
+            diff = []
+        plan = dict(base_plan)
+        plan.update({'week_start': content['week_start'],
+                     'volume_target_km': content['volume_target_km'],
+                     'days': content['days'], 'has_plan': True, 'no_data_text': None,
+                     'user_adjusted': True,
+                     'saved_at': datetime.now(_tz.utc).isoformat()})
+        row = store.save_plan(uid, plan, diff=diff)
+        return jsonify(saved=True, version=row['version'], status=row['status'],
+                       plan=row['plan'], diff=row['diff'],
+                       versions=store.plan_versions(uid)), 201 if row['version'] == 1 else 200
+
+    @bp.post('/plan/confirm')
+    def plan_confirm():
+        """确认当前版本 → confirmed＋confirmed_at；无已保存版本 404；已确认 400。"""
+        if not current_app.config['TRAINING_PLAN_ENABLED']:
+            return jsonify(error='训练计划未启用'), 404
+        result = store.confirm_plan(g.current_user['id'])
+        if result is None:
+            return jsonify(error='暂无已保存的计划版本'), 404
+        if result is False:
+            return jsonify(error='当前版本已确认'), 400
+        return jsonify(saved=True, version=result['version'], status=result['status'],
+                       plan=result['plan'], confirmed_at=result['confirmed_at'],
+                       versions=store.plan_versions(g.current_user['id']))
+
+    @bp.post('/plan/undo')
+    def plan_undo():
+        """撤销：软删当前版本、回退到上一版本（行保留可审计）；无上一版本 400。"""
+        if not current_app.config['TRAINING_PLAN_ENABLED']:
+            return jsonify(error='训练计划未启用'), 404
+        result = store.undo_plan(g.current_user['id'])
+        if result is None:
+            return jsonify(error='没有可回退的上一版本'), 400
+        return jsonify(saved=True, version=result['version'], status=result['status'],
+                       plan=result['plan'], diff=result['diff'],
+                       undone_version=result['undone_version'],
+                       versions=store.plan_versions(g.current_user['id']))
+
+    # ---- 入门动作视频库（P3 缺口批切片⑧）：旗标门控、只读零拷贝、媒体防穿越 ----
+    # 目录只存授权元数据（不存视频字节）；stream 按 id 从库解析 rel_path，
+    # safe containment 限定媒体根目录内（拒绝 .. / 绝对路径 / 符号链接逃逸），
+    # 就地条件流式读取（ETag/Last-Modified/Range），绝不复制字节。
+
+    @bp.get('/videos')
+    def video_catalog():
+        if not module_enabled('video_library'):
+            return jsonify(error='视频库未启用'), 404
+        from datetime import datetime, timezone
+        from .video_library import build_tree
+        now = datetime.now(timezone.utc)
+        entries = store.video_assets(g.current_user['id'], now=now)
+        return jsonify(enabled=True, count=len(entries), tree=build_tree(entries))
+
+    @bp.get('/video/<vid>')
+    def video_detail(vid):
+        if not module_enabled('video_library'):
+            return jsonify(error='视频库未启用'), 404
+        from datetime import datetime, timezone
+        row = store.video_asset(g.current_user['id'], vid, now=datetime.now(timezone.utc))
+        if row is None:
+            return jsonify(error='视频不存在或已下架'), 404
+        return jsonify(video=row)
+
+    @bp.get('/video/<vid>/stream')
+    def video_stream(vid):
+        if not module_enabled('video_library'):
+            return jsonify(error='视频库未启用'), 404
+        from datetime import datetime, timezone
+        from .video_library import safe_media_path
+        row = store.video_asset(g.current_user['id'], vid, now=datetime.now(timezone.utc))
+        if row is None:
+            return jsonify(error='视频不存在或已下架'), 404
+        # 路径只由服务端按 id 解析（rel_path 存库，客户端不传路径）；
+        # 越界/符号链接/不存在 → 404，不泄露路径。
+        real = safe_media_path(current_app.config['VIDEO_LIBRARY_ROOT'], row['rel_path'])
+        if real is None:
+            return jsonify(error='视频不存在或已下架'), 404
+        # 就地流式读取（只读、零拷贝）；conditional 支持 Range（seek/慢放缓冲）与条件请求。
+        return send_file(str(real), conditional=True)
+
+    # ---- P3 缺口批切片⑨（营养）：长跑补给与饮水卡（确定性规则内容，旗标门控＋本人偏好过滤）----
+
+    @bp.get('/nutrition')
+    def nutrition_cards():
+        if not module_enabled('nutrition'):
+            return jsonify(error='补给与饮水卡未启用'), 404
+        from .nutrition import (ALLERGEN_LABELS, CLIMATE_HINTS, DIET_PATTERNS, DISCLAIMER,
+                                REFERENCES, REVIEW_VERSION, filter_cards)
+        pref = store.nutrition_pref(g.current_user['id'])
+        cards, excluded = filter_cards(pref, compatible_swaps=current_app.config['NUTRITION_COMPATIBLE_SWAPS_ENABLED'])
+        return jsonify(enabled=True, cards=cards, pref=pref, excluded_options=excluded,
+                       allergen_labels=ALLERGEN_LABELS, diet_patterns=list(DIET_PATTERNS),
+                       climate_hints=list(CLIMATE_HINTS), references=REFERENCES,
+                       review_version=REVIEW_VERSION, disclaimer=DISCLAIMER)
+
+    @bp.route('/nutrition/pref', methods=['GET', 'PUT'])
+    def nutrition_pref():
+        if not module_enabled('nutrition'):
+            return jsonify(error='补给与饮水卡未启用'), 404
+        uid = g.current_user['id']
+        if request.method == 'GET':
+            return jsonify(pref=store.nutrition_pref(uid))
+        from .nutrition import validate_pref
+        current = store.nutrition_pref(uid)
+        pref, error = validate_pref(request.get_json(silent=True), current=current)
+        if error:
+            return jsonify(error=error), 400
+        saved = store.set_nutrition_pref(uid, pref['allergens_exclude'],
+                                         pref['diet_pattern'], pref['climate_hint'])
+        return jsonify(pref=saved)
 
     @bp.post('/activities')
     def create_manual():
@@ -162,8 +678,20 @@ def make_blueprint(store):
         data['gear_enabled'] = current_app.config['GEAR_ENABLED']
         data['training_stats_enabled'] = current_app.config['TRAINING_STATS_ENABLED']
         data['track_map_enabled'] = current_app.config['TRACK_MAP_ENABLED']
-        data['export_enabled'] = current_app.config['EXPORT_ENABLED']
+        data['saved_routes_enabled'] = current_app.config['SAVED_ROUTES_ENABLED']
+        data['export_enabled'] = module_enabled('export')
         data['load_enabled'] = current_app.config['LOAD_ENABLED']
+        data['facet_charts_enabled'] = current_app.config['FACET_CHARTS_ENABLED']
+        data['zones_enabled'] = current_app.config['ZONES_ENABLED']
+        data['training_advice_enabled'] = (
+            not current_app.config['POSE_AI_DISABLED']
+            and current_app.config['TRAINING_ADVICE_ENABLED'])
+        data['training_plan_enabled'] = current_app.config['TRAINING_PLAN_ENABLED']
+        if current_app.config.get('DIDA_SYNC_ENABLED'):
+            data['dida_sync_enabled'] = True
+        data['garmin_zip_import_enabled'] = current_app.config['GARMIN_ZIP_IMPORT_ENABLED']
+        data['video_library_enabled'] = module_enabled('video_library')
+        data['nutrition_enabled'] = module_enabled('nutrition')
         return jsonify(data)
 
     @bp.get('/weekly-report')
@@ -192,12 +720,13 @@ def make_blueprint(store):
                 raise ValueError
         except (ValueError, TypeError):
             return jsonify(error='年份参数无效'), 400
-        return jsonify(training_stats(store, g.current_user['id'], year=year))
+        return jsonify(training_stats(store, g.current_user['id'], year=year,
+                                      paired_pace=current_app.config['STATS_PAIRED_PACE_ENABLED']))
 
     @bp.get('/export')
     def export_data():
         """P2 切片6：本人活动数据导出（CSV/JSON）。开关关→404；仅会话 uid，owner 参数无效。"""
-        if not current_app.config['EXPORT_ENABLED']:
+        if not module_enabled('export'):
             return jsonify(error='数据导出未开启'), 404
         fmt = request.args.get('format', '')
         if fmt not in ('csv', 'json'):

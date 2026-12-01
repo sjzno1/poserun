@@ -1,0 +1,32 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>滴答训练计划</title><link rel="stylesheet" href="/common.css"></head><body>
+<main class="rm-main"><a href="/">返回总览</a><h1>推送到滴答清单</h1>
+<p>只发送所选日期的训练内容，不会自动同步。推送后修改计划不会覆盖已创建的任务。</p>
+<section id="actions" hidden><button id="connect">授权中国滴答清单</button><button id="disconnect">撤销授权</button>
+<form id="push"><label>当前计划日期 <input name="date" type="date" required></label>
+<label>滴答目标清单 ID <input name="projectId" required maxlength="128" autocomplete="off"></label><button>推送这一天</button></form></section>
+<p id="notice" role="status" aria-live="polite"></p></main>
+<script>
+window.PAGE='dida-sync';
+let callback=new URLSearchParams(location.search);
+if(location.search) history.replaceState(null,'','/dida-sync');
+const el=id=>document.getElementById(id);
+function rmForget(){el('actions').hidden=true;el('push').reset();el('notice').textContent='';callback=null;}
+window.addEventListener('storage',e=>{if(e.key==='poserun_token'||e.key===null){rmForget();location.reload();}});
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
+async function call(path,body){
+ const login=authToken;if(!login||login!==localStorage.getItem('poserun_token')) throw Error('请重新登录');
+ const resp=await apiFetch('/api/running/dida/'+path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(login!==localStorage.getItem('poserun_token'))throw Error('会话已切换');
+ const d=await resp.json().catch(()=>({}));if(!resp.ok)throw Error(d.error||'请求失败，请检查配置');return d;
+}
+function display(d){el('connect').hidden=d.connected;el('disconnect').hidden=!d.connected;el('push').hidden=!d.connected;el('actions').hidden=false;}
+function failed(e){el('notice').textContent=e.message;}
+async function onAuthReady(){try{
+ const params=callback;callback=null;
+ if(params&&params.has('state'))display(await call('callback',{code:params.get('code'),state:params.get('state')}));
+ else display(await call('status'));
+ }catch(e){failed(e);display(await call('status'));}}
+el('connect').onclick=()=>call('connect',{}).then(d=>location.assign(d.url)).catch(failed);
+el('disconnect').onclick=()=>call('disconnect',{}).then(display).catch(failed);
+el('push').onsubmit=async e=>{e.preventDefault();try{const d=await call('push',Object.fromEntries(new FormData(e.target)));el('notice').textContent=d.status==='sent'?'已推送':'这一天已推送，没有重复创建';}catch(err){failed(err);}};
+</script><script src="/vendor/bootstrap-5.3.0/bootstrap.bundle.min.js"></script><script src="/common.js"></script></body></html>

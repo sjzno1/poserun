@@ -64,6 +64,28 @@ def test_month_year_totals_excluded_and_total_pace(web):
     assert t['avg_pace_s_per_km'] == 337.5
 
 
+def test_opt_in_pace_uses_only_matched_positive_rows(web):
+    c, uid, app = web
+    app.config['TRAINING_STATS_ENABLED'] = True
+    assert app.config['STATS_PAIRED_PACE_ENABLED'] is False
+    store = app.extensions['running_store']
+    for month, meters, seconds in [(1, 1000, 200), (1, 3000, 1200), (1, 500, None),
+                                   (2, None, 600), (2, 1000, None), (2, 0, 120), (2, 400, 0)]:
+        _add(store, uid[0], f'2026-{month:02d}-01T12:00:00+00:00', distance_m=meters, duration_s=seconds)
+    url = '/api/running/stats/overview?year=2026'
+    legacy = c.get(url).get_json()
+    assert 'pace_sample_count' not in legacy['year_totals']
+    app.config['STATS_PAIRED_PACE_ENABLED'] = True
+    result = c.get(url).get_json()
+    for stats in (result['months'][0], result['year_totals']):
+        assert (stats['avg_pace_s_per_km'], stats['pace_sample_count']) == (350.0, 2)
+    for stats in result['months'][1:]:
+        assert stats['avg_pace_s_per_km'] is None and stats['pace_sample_count'] == 0
+    assert result['year_totals']['count'] == 7
+    app.config['STATS_PAIRED_PACE_ENABLED'] = False
+    assert c.get(url).get_json() == legacy
+
+
 def test_beijing_month_and_year_boundaries(web):
     c, uid, app = web
     app.config['TRAINING_STATS_ENABLED'] = True
@@ -185,12 +207,36 @@ def test_imported_sources_counted(web):
     app.config['TRAINING_STATS_ENABLED'] = True
     store = app.extensions['running_store']
     u = uid[0]
-    for i, src in enumerate(('fit', 'api', 'gpx', 'tcx', 'manual')):
+    # 既有 source 回归＋切片A garmin_api（REAL_SOURCE 口径，2026-11-28 验收 round4 纳入）
+    for i, src in enumerate(('fit', 'api', 'gpx', 'tcx', 'manual', 'garmin_api')):
         _add(store, u, '2026-04-%02dT02:00:00+00:00' % (i + 1), source=src,
              distance_m=3000, duration_s=900, file_sha256='synthetic-src-%s' % src)
     d = c.get('/api/running/stats/overview?year=2026').json
-    assert d['year_totals']['count'] == 5
-    assert d['year_totals']['distance_km'] == 15.0
+    assert d['year_totals']['count'] == 6
+    assert d['year_totals']['distance_km'] == 18.0
+
+
+def test_garmin_api_weekly_trend_weeks_with_data(web):
+    """周趋势：garmin_api 行计入有数据周（REAL_SOURCE 修复的周趋势口径）。"""
+    c, uid, app = web
+    app.config['TRAINING_STATS_ENABLED'] = True
+    store = app.extensions['running_store']
+    u = uid[0]
+    now = datetime.now(timezone.utc)
+    local = now.astimezone(BJT)
+    monday = (local - timedelta(days=local.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    def iso(dt):
+        return dt.astimezone(timezone.utc).isoformat()
+    _add(store, u, iso(monday), source='garmin_api', distance_m=6000, duration_s=2000,
+         file_sha256='synthetic-ga-t0')
+    _add(store, u, iso(monday - timedelta(days=7)), source='garmin_api', distance_m=4000,
+         duration_s=1400, file_sha256='synthetic-ga-t1')
+    d = c.get('/api/running/stats/overview').json
+    trend = d['weekly_trend']
+    assert len(trend) == 12
+    assert trend[-1]['count'] == 1 and trend[-1]['distance_km'] == 6.0
+    assert trend[-2]['count'] == 1 and trend[-2]['distance_km'] == 4.0
+    assert sum(1 for w in trend if w['count'] > 0) == 2
 
 
 def test_nav_flags_and_switch_toggle(web):

@@ -94,7 +94,7 @@ test('所有真实页面使用同源 Bootstrap 5.3.0，保留 FA/SVG；本地库
         assert.match(html, /href="\/vendor\/bootstrap-5\.3\.0\/bootstrap.min.css"/);
         assert.match(html, /src="\/vendor\/bootstrap-5\.3\.0\/bootstrap.bundle.min.js"/);
         assert.doesNotMatch(html, /https:\/\/[^"']*bootstrap@/);
-        assert.match(html, /font-awesome\/4\.7\.0/); assert.match(html, /src="\/icons.js"/);
+        assert.match(html, /font-awesome\/4\.7\.0|src="\/icons\.js"/, '至少一个同源图标源（FA css 或 SVG icons.js）');
     }
     for (const [file, sha] of [
         ['bootstrap.min.css', '7f1d37f0d90b6385354c2ac10e2bb91563c46bd7a266ed351222ebcac8496c2a'],

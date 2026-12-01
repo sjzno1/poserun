@@ -2,7 +2,7 @@
 
 PoseRun 是一个自托管的跑步姿态（跑姿）视频分析系统：上传跑步视频，基于 **YOLO11n-Pose 关键点检测 + LSTM 时序平滑** 提取二维人体关键点，计算膝盖角、小腿角、跨步、对称性、身体前倾等几何指标，并生成**证据安全**的分析报告（PDF/DOCX）与关键帧标注。
 
-当前版本：**v2.8.0**（见 `release_info.py`）。
+当前版本：**v2.22.0**（见 `release_info.py`）。
 
 > ⚠️ **默认凭据警示**：全新安装首次启动会种子管理员账号 **`admin / admin123`**。
 > 这是公开的默认值，**登录后请立即修改密码**（界面右上角用户菜单 → 修改密码），
@@ -25,7 +25,7 @@ PoseRun 是一个自托管的跑步姿态（跑姿）视频分析系统：上传
 
 ```bash
 # 构建（镜像内自动下载 YOLO11n-Pose 权重，约6MB）
-docker build -t poserun:2.8.0 .
+docker build -t poserun:2.22.0 .
 
 # 运行（首次启动种子 admin/admin123，登录后立即改密）
 docker run -d --name poserun \
@@ -35,7 +35,7 @@ docker run -d --name poserun \
   -v poserun-reports:/app/reports \
   -e ADMIN_PASSWORD='换一个强密码' \
   -e AUTH_SECRET="$(python3 -c 'import secrets;print(secrets.token_hex(32))')" \
-  poserun:2.8.0
+  poserun:2.22.0
 ```
 
 浏览器访问 `http://localhost:8080`。摄像头实时页面需要 HTTPS：可在容器内放置
@@ -70,7 +70,7 @@ python app.py
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `admin123` | **仅全新安装首次启动**的种子管理员；已有用户库不受影响 |
 | `AUTH_SECRET` | 首次启动随机生成，存 `data/.auth_secret`（600） | 会话令牌签名密钥；多实例/重建后保持登录态请显式注入 |
 | `SECRET_KEY` | 占位符（生产必改） | Flask 会话密钥 |
-| `CORS_ORIGINS` | `http://localhost:8080,http://127.0.0.1:8080` | 允许跨域的来源，逗号分隔；生产设为你的域名 |
+| `POSERUN_CORS_ORIGINS` | `http://localhost:8080,http://127.0.0.1:8080` | 允许跨域的来源，逗号分隔；生产设为你的域名 |
 | `POSERUN_DATA_DIR` | `./data` | 账号库/历史数据目录 |
 | `POSERUN_UPLOADS_DIR` / `POSERUN_REPORTS_DIR` | `./uploads` / `./reports` | 上传视频 / 生成报告目录 |
 | `POSERUN_BACKUP_DIR` | `<data>/.backups` | 自动备份目录 |
@@ -109,6 +109,26 @@ pytest calibration/tests/ -q \
   - `calibration/test_measurement_contract.py` 中 4 项测量契约断言与当前实现不一致
     （画布纵横比无关性、LSTM 平滑确定性），在原始源码上同样失败，待后续版本修复；
   - NAS 沙箱相关的 9 项用例在普通环境自动跳过。
+
+## OpenAPI Spec（C.4）
+
+`tools/openapi_gen.py` 导入真实 Flask 应用，遍历 `app.url_map.iter_rules()`
+（运行时路由表，非 AST 近似），生成 `docs/openapi.json`（OpenAPI 3.1）。
+同一路径的方法合并展示。测试逐项比较全部运行时路径及方法，包括页面和静态路由；不重复列 Flask 自动添加的 HEAD、OPTIONS。
+仅记录路径、方法、路径参数——不含响应 schema、示例数据或敏感信息
+（生成器强制脱敏校验，含邮箱/电话 PII 拒绝）。
+
+```bash
+.venv/bin/python tools/openapi_gen.py   # 重新生成 docs/openapi.json
+```
+
+生成器对 `docx`（Word 报告生成，非路由依赖）做惰性 stub 以便导入真实 app；
+不 stub 任何路由相关模块。spec 在旗标开态（`OPENAPI_SPEC_ENABLED=1`）下生成，
+因此包含 `/openapi.json` 自身；默认关态时 live app 少一条 rule（该路由不注册）。
+
+端点 `GET /openapi.json` 由 `OPENAPI_SPEC_ENABLED=1` 开启（默认关＝路由不注册，
+请求返回真实 404）。spec 文件位于 `docs/`（非 `static/`），无静态目录旁路。
+端点测试用真实 app 的 `test_client`（含原 auth hook），非独立玩具 app。
 
 ## 目录结构（节选）
 
@@ -160,5 +180,5 @@ tests/                 单元/集成测试
 
 - 视频与报告仅存储在你自己的服务器/容器内，分析过程不调用任何外部 API。
 - 生产部署请：修改默认管理员密码、注入 `AUTH_SECRET`/`SECRET_KEY`、
-  设置 `CORS_ORIGINS`、使用 TLS 反向代理、定期备份 `data/` 卷。
+  设置 `POSERUN_CORS_ORIGINS`、使用 TLS 反向代理、定期备份 `data/` 卷。
 - 本工具输出为二维几何测量，**不是医学诊断**；伤病问题请咨询专业人员。

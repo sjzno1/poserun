@@ -185,6 +185,23 @@ def test_track_render_isolation_and_flag_gate(tmp_path):
             page.goto(base + '/activities.html')
             expect(page.locator('a.rm-track-link')).to_have_count(0)
             app.config['TRACK_MAP_ENABLED'] = True
+            # ---- ②地图维度：旗标开＋无轨迹活动 → 列表不渲染轨迹入口（has_track=False）----
+            page.goto(base + '/activities.html')
+            expect(page.locator(f'a.rm-track-link[href="/activity-track?id={aid_manual}"]')).to_have_count(0)
+            # 有轨迹活动仍渲染入口（逐活动判定，非一刀切）
+            expect(page.locator(f'a.rm-track-link[href="/activity-track?id={aid_b}"]')).to_have_count(1)
+            # API 逐活动旗标与 DOM 一致（track_b 名下：aid_b 有轨迹、aid_manual 属 track_a 不在其列表）
+            s, j = http_json(base, '/api/running/activities?limit=50', tokens['track_b'])
+            assert s == 200
+            by_id = {a['id']: a for a in j['activities']}
+            assert by_id[aid_b]['has_track'] is True
+            assert aid_manual not in by_id        # owner 隔离：B 列表无 A 的无轨迹活动
+            # 旗标关：API 行不含 has_track 键（前端 undefined → 零 DOM 变化）
+            app.config['TRACK_MAP_ENABLED'] = False
+            s, j = http_json(base, '/api/running/activities?limit=50', tokens['track_b'])
+            assert s == 200
+            assert all('has_track' not in a for a in j['activities'])
+            app.config['TRACK_MAP_ENABLED'] = True
 
             browser.close()
     finally:

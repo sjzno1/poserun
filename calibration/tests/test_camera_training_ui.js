@@ -62,7 +62,10 @@ function training(queue) {
         const next = queue.shift();
         if (next instanceof Error) throw next;
         return next;
-    } });
+    },
+    // P1 跑步管理派发在 onAuthReady 中调 rmReady()（定义于 static/running.js，harness 不加载该外置脚本）；
+    // 校准 harness 只验训练会话行为，stub 为空实现。
+    rmReady: async () => {} });
     p.calls = calls;
     return p;
 }
@@ -198,6 +201,7 @@ test('training：认证前不加载；无记录明确空态和按钮恢复', asy
     const p = training([response({ records: [] })]);
     assert.equal(p.calls.length, 0);
     await p.run('onAuthReady({id: 1})');
+    await new Promise(r => setTimeout(r, 0)); // onAuthReady 内 loadSession() 为 fire-and-forget；宏任务边界冲刷完 VM 异步链后再断言 DOM
     assert.equal(p.calls.length, 1);
     assert.match(p.elements.sessionAlerts.innerHTML, /暂无分析记录/);
     assert.match(p.elements.sessionBody.innerHTML, /上传/);

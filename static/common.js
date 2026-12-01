@@ -67,6 +67,9 @@ function buildShell() {
         profile: '跑者画像',
         trend: '趋势追踪',
         'training-load': '训练负荷',
+        'training-advice': '训练建议',
+        videos: '入门动作视频库',
+        nutrition: '长跑补给与饮水卡',
     };
     const navItems = [
         ['home', '/', '总览', 'fa-running', '跑步管理'],
@@ -79,6 +82,9 @@ function buildShell() {
         ['history', '/history.html', '历史记录', 'fa-history', '数据'],
         ['trend', '/trend.html', '趋势追踪', 'fa-chart-area', '数据'],
         ['training-load', '/training-load', '训练负荷', 'fa-tachometer-alt', '数据'],
+        ['training-advice', '/training-advice', '训练建议', 'fa-lightbulb', '数据'],
+        ['videos', '/videos', '视频库', 'fa-video', '数据'],
+        ['nutrition', '/nutrition', '补给与饮水', 'fa-list-alt', '数据'],
         ['profile', '/profile.html', '跑者画像', 'fa-user-edit', '数据'],
         ['training', '/training.html', '训练联动', 'fa-link', '数据'],
         ['users', '/users.html', '人员管理', 'fa-users-cog', '系统'],
@@ -88,8 +94,8 @@ function buildShell() {
     let sections = [];
     navItems.forEach(function (it) {
         const active = window.PAGE === it[0] ? ' active' : '';
-        const hidden = (it[0] === 'users' || it[0] === 'logs' || it[0] === 'training-load') ? ' style="display: none;"' : '';
-        const liId = it[0] === 'users' ? 'navUsersItem' : (it[0] === 'logs' ? 'navLogsItem' : (it[0] === 'training-load' ? 'navLoadItem' : ''));
+        const hidden = (it[0] === 'users' || it[0] === 'logs' || it[0] === 'training-load' || it[0] === 'training-advice' || it[0] === 'videos' || it[0] === 'nutrition') ? ' style="display: none;"' : '';
+        const liId = it[0] === 'users' ? 'navUsersItem' : (it[0] === 'logs' ? 'navLogsItem' : (it[0] === 'training-load' ? 'navLoadItem' : (it[0] === 'training-advice' ? 'navAdviceItem' : (it[0] === 'videos' ? 'navVideosItem' : (it[0] === 'nutrition' ? 'navNutritionItem' : '')))));
         const li = '<li class="nav-item"' + (liId ? ' id="' + liId + '"' : '') + (hidden ? ' style="display: none;"' : '') + '>' +
             '<a class="nav-link' + active + '" href="' + it[1] + '"><i class="fas ' + it[3] + '"></i>' + it[2] + '</a></li>';
         const last = sections[sections.length - 1];
@@ -338,6 +344,27 @@ function applyAuthedUI() {
     apiFetch('/api/running/load?days=7', { cache: 'no-store' })
         .then(function (r) {
             const li = document.getElementById('navLoadItem');
+            if (li) li.style.display = r.ok ? '' : 'none';
+        })
+        .catch(function () { /* 离线或会话失效时保持隐藏 */ });
+    // 训练建议入口随 TRAINING_ADVICE_ENABLED 显隐：用建议 API 自身探针（200=开，404=关），不依赖其他开关。
+    apiFetch('/api/running/training-advice?days=7', { cache: 'no-store' })
+        .then(function (r) {
+            const li = document.getElementById('navAdviceItem');
+            if (li) li.style.display = r.ok ? '' : 'none';
+        })
+        .catch(function () { /* 离线或会话失效时保持隐藏 */ });
+    // 视频库入口随 VIDEO_LIBRARY_ENABLED 显隐：用视频库 API 自身探针（200=开，404=关），不依赖其他开关。
+    apiFetch('/api/running/videos', { cache: 'no-store' })
+        .then(function (r) {
+            const li = document.getElementById('navVideosItem');
+            if (li) li.style.display = r.ok ? '' : 'none';
+        })
+        .catch(function () { /* 离线或会话失效时保持隐藏 */ });
+    // P3 缺口批切片⑨：补给与饮水卡入口随 NUTRITION_ENABLED 显隐（200=开，404=关）；关旗＝隐藏，既有导航零行为变化。
+    apiFetch('/api/running/nutrition', { cache: 'no-store' })
+        .then(function (r) {
+            const li = document.getElementById('navNutritionItem');
             if (li) li.style.display = r.ok ? '' : 'none';
         })
         .catch(function () { /* 离线或会话失效时保持隐藏 */ });

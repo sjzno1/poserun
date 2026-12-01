@@ -1,0 +1,156 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>收藏路线 · 跑步管理系统</title><link rel="stylesheet" href="/vendor/bootstrap-5.3.0/bootstrap.min.css"><link rel="stylesheet" href="/common.css"><style>
+/* 页面级补充：共享令牌与三主题来自 /common.css 与 /themes/theme-system.css（本地，无 CDN）。
+   纯函数与 SVG 构建在 /track-render.js（轨迹页复用）。 */
+#routesList li{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+#routesList button{min-height:40px;margin:0;padding:6px 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+#routesList .rm-route-view{font-weight:600;font-variant-numeric:tabular-nums}
+#routesList .rm-danger{border-color:var(--danger);color:var(--danger)}
+#routeDetail button{min-height:44px;margin:8px 8px 8px 0;padding:8px 18px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+#routeDeleteBtn{border-color:var(--danger);color:var(--danger)}
+.tm-legend{display:flex;flex-wrap:wrap;gap:16px;margin:10px 0;color:var(--muted);font-size:14px}
+.tm-dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+#routesStatus{color:var(--muted);min-height:1.5em}
+#routeMeta{font-variant-numeric:tabular-nums}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+@media(max-width:700px){#routesList li{flex-direction:column;align-items:flex-start}}
+</style></head><body><script>window.PAGE='saved-routes';</script><main class="rm-main">
+<nav aria-label="页面导航"><a href="/">总览</a> · <a href="/activities.html">活动档案</a></nav>
+<h1>收藏路线</h1>
+<p class="rm-evidence">本人收藏轨迹快照 · 未核验，不评分、不诊断。取消收藏仅删除快照，不影响源活动。</p>
+<p role="status" aria-live="polite" id="routesStatus"></p>
+<section class="rm-panel" id="routesListPanel">
+<h2>我的路线</h2>
+<ul id="routesList" class="rm-list"></ul>
+<p class="tm-empty" id="routesEmpty" hidden>暂无收藏路线：在活动轨迹页点「收藏为路线」。</p>
+</section>
+<section class="rm-panel" id="routeDetail" hidden>
+<h2 id="routeTitle"></h2>
+<p class="rm-evidence" id="routeMeta"></p>
+<div id="routeMapHost">
+<div id="routeMap"></div>
+<div class="tm-legend" id="routeLegend">
+<span><span class="tm-dot" style="background:var(--green)"></span>起点</span>
+<span><span class="tm-dot" style="background:var(--accent)"></span>终点</span>
+<span id="routeLegendDistance"></span>
+</div>
+</div>
+<div id="routeElevHost"></div>
+<p class="rm-evidence">轨迹与海拔为收藏时冻结的快照；比例尺为估算值，未经测绘核验。地图离线渲染，不加载外部瓦片。</p>
+<div class="rm-actions">
+<button type="button" id="routeBackBtn">返回列表</button>
+<button type="button" id="routeDeleteBtn">取消收藏</button>
+</div>
+</section>
+</main><script src="/vendor/bootstrap-5.3.0/bootstrap.bundle.min.js"></script><script src="/common.js"></script><script src="/icons.js"></script><script src="/track-render.js"></script><script>
+'use strict';
+var $=function(id){return document.getElementById(id)};
+var currentId=null,currentRoute=null;
+function fmtKm(m){return m==null?'—':(m/1000).toFixed(2)+' km';}
+function fmtDate(s){return s?String(s).slice(0,10):'—';}
+function showList(){
+  $('routeDetail').hidden=true;
+  $('routesListPanel').hidden=false;
+  currentId=null;currentRoute=null;
+  history.replaceState(null,'','/saved-routes');
+}
+function renderList(routes){
+  var ul=$('routesList');ul.textContent='';
+  $('routesEmpty').hidden=routes.length>0;
+  routes.forEach(function(r){
+    var li=document.createElement('li');
+    var view=document.createElement('button');
+    view.type='button';view.className='rm-route-view';
+    view.textContent=r.name+' · '+fmtKm(r.distance_m)+' · '+r.point_count+' 点';
+    view.setAttribute('aria-label','查看路线 '+r.name);
+    view.addEventListener('click',function(){openRoute(r.id);});
+    var del=document.createElement('button');
+    del.type='button';del.className='rm-route-delete rm-danger';
+    del.textContent='取消收藏';
+    del.setAttribute('aria-label','取消收藏路线 '+r.name);
+    del.addEventListener('click',function(){deleteRoute(r);});
+    li.appendChild(view);li.appendChild(del);ul.appendChild(li);
+  });
+}
+async function loadList(){
+  var token=authToken;
+  try{
+    var resp=await apiFetch('/api/running/routes');
+    if(token !== authToken) return;
+    if(resp.status===404){$('routesStatus').textContent='收藏路线功能未开启。';return;}
+    if(resp.status===401){return;}
+    var data=await resp.json();
+    if(token !== authToken) return;
+    if(!resp.ok){$('routesStatus').textContent=data.error||'加载失败。';return;}
+    renderList(data.routes||[]);
+  }catch(err){
+    if(token !== authToken) return;
+    $('routesStatus').textContent='加载失败：'+err.message;
+  }
+}
+function renderDetail(route){
+  currentRoute=route;
+  $('routesListPanel').hidden=true;
+  $('routeDetail').hidden=false;
+  $('routesStatus').textContent='';
+  $('routeTitle').textContent=route.name;
+  $('routeMeta').textContent='距离 '+fmtKm(route.distance_m)+' · '+route.point_count+' 个轨迹点 · 收藏于 '+fmtDate(route.created_at)+(route.source_activity_id!=null?' · 源活动 #'+route.source_activity_id:'');
+  var mapHost=$('routeMap');mapHost.textContent='';
+  var built=tmRenderTrack(mapHost,route.points);
+  $('routeLegendDistance').textContent='全程约 '+built.totalKm.toFixed(2)+' km';
+  var elevHost=$('routeElevHost');elevHost.textContent='';
+  var eb=tmRenderElev(elevHost,route.points,{summaryGain:route.elevation_gain_m});
+  if(!eb.hasEle){
+    var p=document.createElement('p');
+    p.id='routeElevEmpty';p.className='rm-evidence';
+    p.textContent='该路线无海拔数据：收藏快照未包含海拔字段。';
+    elevHost.appendChild(p);
+  }
+}
+async function openRoute(id){
+  var token=authToken;
+  try{
+    var resp=await apiFetch('/api/running/routes/'+encodeURIComponent(id));
+    if(token !== authToken) return;
+    if(resp.status===404){$('routesStatus').textContent='路线不存在或不属于当前账号。';showList();return;}
+    if(resp.status===401){return;}
+    var data=await resp.json();
+    if(token !== authToken) return;
+    if(!resp.ok){$('routesStatus').textContent=data.error||'加载失败。';return;}
+    currentId=id;
+    history.replaceState(null,'','/saved-routes?id='+id);
+    renderDetail(data.route);
+  }catch(err){
+    if(token !== authToken) return;
+    $('routesStatus').textContent='加载失败：'+err.message;
+  }
+}
+async function deleteRoute(r){
+  if(!confirm('取消收藏路线「'+r.name+'」？仅删除收藏快照，不影响源活动。')) return;
+  var token=authToken;
+  try{
+    var resp=await apiFetch('/api/running/routes/'+encodeURIComponent(r.id),{method: 'DELETE'});
+    if(token !== authToken) return;
+    if(resp.status===401){return;}
+    var data=await resp.json();
+    if(!resp.ok){$('routesStatus').textContent=data.error||'取消收藏失败。';return;}
+    $('routesStatus').textContent='已取消收藏「'+r.name+'」。';
+    if(currentId===r.id) showList();
+    loadList();
+  }catch(err){
+    if(token !== authToken) return;
+    $('routesStatus').textContent='取消收藏失败：'+err.message;
+  }
+}
+$('routeBackBtn').addEventListener('click',showList);
+$('routeDeleteBtn').addEventListener('click',function(){if(currentRoute) deleteRoute(currentRoute);});
+window.onAuthReady=function(){
+  $('routesStatus').textContent='';
+  $('routesList').textContent='';
+  $('routesEmpty').hidden=true;
+  $('routeDetail').hidden=true;
+  $('routesListPanel').hidden=false;
+  loadList();
+  var id=new URLSearchParams(location.search).get('id');
+  if(id) openRoute(Number(id));
+};
+</script></body></html>

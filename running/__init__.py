@@ -3,19 +3,92 @@ import os
 from pathlib import Path
 from flask import request, abort, send_file
 from .running_store import RunningStore
+from .module_settings import ModulePreferences
+from . import running_store as _rs
 from .routes import make_blueprint
+
+# 删号硬删顺序：先引用侧、后被引用侧（PRAGMA foreign_key_list 全表 FK 图审计，
+# tests/running/test_delete_account.py::test_deletion_order_is_fk_safe_and_complete 守护）。
+# laps→activities 曾遗漏（28e7af1 前删号 500 根因），gear_activity→(activities,gear)、
+# gear_default→gear、journal_revisions→journal 为链式引用。
+DELETION_ORDER = ('gear_activity', 'gear_default', 'journal_revisions', 'laps',
+                  'activity_tracks', 'activity_metrics', 'saved_routes', 'zone_thresholds',
+                  'training_plan', 'garmin_import_jobs', 'video_asset', 'nutrition_pref',
+                  'health_shards',
+                  'activities', 'activity_revisions', 'gear', 'journal',
+                  'garmin_connection', 'sync_state')
 
 
 def register_running(app, data_dir='data', limiter=None):
     store = RunningStore(Path(data_dir) / 'running.db')
     app.extensions['running_store'] = store
+    preferences = ModulePreferences(app.extensions.get('profile_preferences_path', Path(data_dir) / 'profiles.db'))
+    app.extensions['module_preferences'] = preferences
+    # 字段级加密旗标：从环境变量同步到模块级变量，供 RunningStore 实例方法在调用时读取。
+    _rs.FIELD_ENCRYPTION_ENABLED = app.config.setdefault(
+        'FIELD_ENCRYPTION_ENABLED', os.environ.get('FIELD_ENCRYPTION_ENABLED') == '1')
+    _rs.FIELD_ENCRYPTION_USE_KEYRING = app.config.setdefault(
+        'FIELD_ENCRYPTION_USE_KEYRING', os.environ.get('FIELD_ENCRYPTION_USE_KEYRING', '1') == '1')
     app.config.setdefault('WEEKLY_REPORT_ENABLED', os.environ.get('WEEKLY_REPORT_ENABLED') == '1')
     app.config.setdefault('MANUAL_ENTRY_ENABLED', os.environ.get('MANUAL_ENTRY_ENABLED') == '1')
     app.config.setdefault('GEAR_ENABLED', os.environ.get('GEAR_ENABLED') == '1')
     app.config.setdefault('TRAINING_STATS_ENABLED', os.environ.get('TRAINING_STATS_ENABLED') == '1')
+    app.config.setdefault('STATS_PAIRED_PACE_ENABLED', os.environ.get('STATS_PAIRED_PACE_ENABLED') == '1')
     app.config.setdefault('TRACK_MAP_ENABLED', os.environ.get('TRACK_MAP_ENABLED') == '1')
+    app.config.setdefault('SAVED_ROUTES_ENABLED', os.environ.get('SAVED_ROUTES_ENABLED') == '1')
     app.config.setdefault('EXPORT_ENABLED', os.environ.get('EXPORT_ENABLED') == '1')
+    app.config.setdefault('SHARE_CARD_ENABLED', os.environ.get('SHARE_CARD_ENABLED') == '1')
     app.config.setdefault('LOAD_ENABLED', os.environ.get('LOAD_ENABLED') == '1')
+    app.config.setdefault('FACET_CHARTS_ENABLED', os.environ.get('FACET_CHARTS_ENABLED') == '1')
+    app.config.setdefault('ZONES_ENABLED', os.environ.get('ZONES_ENABLED') == '1')
+    # P3 自动同步切片：佳明后台自动同步（stdlib 调度线程），默认关＝零行为变化。
+    app.config.setdefault('GARMIN_AUTO_SYNC_ENABLED', os.environ.get('GARMIN_AUTO_SYNC_ENABLED') == '1')
+    # 切片A：佳明 API FIT 下载（端点旗标门控，默认关＝404＋零行为变化；预算/冷却走既有 per-user 账本）。
+    app.config.setdefault('GARMIN_API_FIT_ENABLED', os.environ.get('GARMIN_API_FIT_ENABLED') == '1')
+    # 切片B：subtype 历史回填＋列表筛选（旗标门控，默认关＝端点404＋UI隐藏＋列表API忽略参数，零行为变化）。
+    app.config.setdefault('SUBTYPE_BACKFILL_ENABLED', os.environ.get('SUBTYPE_BACKFILL_ENABLED') == '1')
+    # 切片C：健康分片（旗标门控，默认关＝读/拉取端点404＋UI卡片隐藏，零行为变化）。
+    app.config.setdefault('GARMIN_HEALTH_SHARDS_ENABLED', os.environ.get('GARMIN_HEALTH_SHARDS_ENABLED') == '1')
+    # P3 缺口批切片⑦：规则模板训练建议（确定性纯规则，无模型/无 LLM），默认关。
+    app.config.setdefault('TRAINING_ADVICE_ENABLED', os.environ.get('TRAINING_ADVICE_ENABLED') == '1')
+    # P3 缺口批切片⑨：可调整训练计划草案（确定性纯规则，复用负荷/周统计），默认关＝零行为变化。
+    app.config.setdefault('TRAINING_PLAN_ENABLED', os.environ.get('TRAINING_PLAN_ENABLED') == '1')
+    # P3 缺口批切片⑩：佳明数据导出 ZIP 全量导入（含 GPS），默认关＝零行为变化。
+    app.config.setdefault('GARMIN_ZIP_IMPORT_ENABLED', os.environ.get('GARMIN_ZIP_IMPORT_ENABLED') == '1')
+    # 实例急停由启动环境决定，不能从 owner 设置解除。
+    app.config['POSE_AI_DISABLED'] = os.environ.get('POSE_AI_DISABLED') == '1'
+    # P3 缺口批切片⑧：入门动作视频库（只读零拷贝、授权元数据、到期自动下架），默认关＝零行为变化。
+    app.config.setdefault('VIDEO_LIBRARY_ENABLED', os.environ.get('VIDEO_LIBRARY_ENABLED') == '1')
+    # P3 缺口批切片⑨（营养）：长跑补给与饮水卡（确定性规则内容＋本人偏好过滤），默认关＝零行为变化。
+    app.config.setdefault('NUTRITION_ENABLED', os.environ.get('NUTRITION_ENABLED') == '1')
+    app.config.setdefault('NUTRITION_COMPATIBLE_SWAPS_ENABLED', os.environ.get('NUTRITION_COMPATIBLE_SWAPS_ENABLED') == '1')
+    # 字段级加密：journal.private_notes 静态加密（复用 key_vault.py Fernet 信封），默认关＝零行为变化。
+    app.config.setdefault('FIELD_ENCRYPTION_ENABLED', os.environ.get('FIELD_ENCRYPTION_ENABLED') == '1')
+    # 媒体根目录：默认指向应用内合成夹具目录（开发）；生产部署另行配置只读挂载真实素材。
+    app.config.setdefault('VIDEO_LIBRARY_ROOT', os.environ.get('VIDEO_LIBRARY_ROOT') or
+                          str(Path(__file__).resolve().parent / 'video_fixtures'))
+    app.config.setdefault('GARMIN_ZIP_MAX_BYTES', int(os.environ.get('GARMIN_ZIP_MAX_BYTES', str(200 * 1024 * 1024))))
+    # 训练完成事件外推 webhook（openGym 借鉴 B 切片）：默认关＝完全不调用（零行为变化）。
+    # 仅管理员环境配置；端点策略见 running/webhook.py（仅 RFC1918 数字 IP 字面量，
+    # http/https 均须 WEBHOOK_ALLOW_LAN=1，http.client 直连不走代理不跟随重定向）。
+    app.config.setdefault('WEBHOOK_ENABLED', os.environ.get('WEBHOOK_ENABLED') == '1')
+    app.config.setdefault('WEBHOOK_ENDPOINT', os.environ.get('WEBHOOK_ENDPOINT'))
+    app.config.setdefault('WEBHOOK_SECRET', os.environ.get('WEBHOOK_SECRET'))
+    # 超时解析容错：非法/非正数 → 默认 5s（默认关时不得报错污染日志）。
+    _wh_timeout = '5'
+    try:
+        _wh_timeout = float(os.environ.get('WEBHOOK_TIMEOUT_S', '5'))
+        if _wh_timeout <= 0:
+            _wh_timeout = 5.0
+    except ValueError:
+        _wh_timeout = 5.0
+    app.config.setdefault('WEBHOOK_TIMEOUT_S', _wh_timeout)
+    app.config.setdefault('WEBHOOK_ALLOW_LAN', os.environ.get('WEBHOOK_ALLOW_LAN') == '1')
+    if app.config['GARMIN_ZIP_IMPORT_ENABLED']:
+        # 旗标开：请求体上限须容纳导出 ZIP（默认 200MB；生产与 Caddy request_body 协调）。
+        # 旗标关：不触碰 MAX_CONTENT_LENGTH（零行为变化）。
+        app.config['MAX_CONTENT_LENGTH'] = max(app.config.get('MAX_CONTENT_LENGTH') or 0,
+                                               app.config['GARMIN_ZIP_MAX_BYTES'] + 1024 * 1024)
 
     @app.get('/weekly-report')
     def weekly_page():
@@ -53,15 +126,61 @@ def register_running(app, data_dir='data', limiter=None):
             abort(404)
         return send_file(Path(__file__).with_name('activity-track.html'))
 
+    @app.get('/saved-routes')
+    def saved_routes_page():
+        if not app.config['SAVED_ROUTES_ENABLED']:
+            abort(404)
+        return send_file(Path(__file__).with_name('saved-routes.html'))
+
     @app.get('/training-load')
     def training_load_page():
         if not app.config['LOAD_ENABLED']:
             abort(404)
         return send_file(Path(__file__).with_name('load.html'))
 
+    @app.get('/activity-facets')
+    def activity_facets_page():
+        if not app.config['FACET_CHARTS_ENABLED']:
+            abort(404)
+        return send_file(Path(__file__).with_name('activity-facets.html'))
+
+    @app.get('/activity-zones')
+    def activity_zones_page():
+        if not app.config['ZONES_ENABLED']:
+            abort(404)
+        return send_file(Path(__file__).with_name('activity-zones.html'))
+
+    @app.get('/training-advice')
+    def training_advice_page():
+        # P3 缺口批切片⑦ UI 层：规则模板训练建议页（默认关 → 404 回退）。
+        # C.2 急停：POSE_AI_DISABLED 优先于一切旗标（急停时入口不渲染＋路由拒绝）。
+        if app.config['POSE_AI_DISABLED'] or not app.config['TRAINING_ADVICE_ENABLED']:
+            abort(404)
+        return send_file(Path(__file__).with_name('training-advice.html'))
+
+    @app.get('/videos')
+    def videos_page():
+        # P3 缺口批切片⑧ UI 层：入门动作视频库页（默认关 → 404 回退）。
+        # C.3 模块开关：页面路由仅检查 env 旗标（g.current_user 未注入，
+        # 无法检查 owner 偏好）；owner 关闭时 API 404 → 浏览器端 JS
+        # 在 API 404 后渲染明确不可用提示（非空壳）。
+        if not app.config['VIDEO_LIBRARY_ENABLED']:
+            abort(404)
+        return send_file(Path(__file__).resolve().parent.parent / 'static' / 'videos.html')
+
+    @app.get('/nutrition')
+    def nutrition_page():
+        # P3 缺口批切片⑨（营养）UI 层：长跑补给与饮水卡页（默认关 → 404 回退）。
+        # C.3 模块开关：页面路由仅检查 env 旗标（g.current_user 未注入，
+        # 无法检查 owner 偏好）；owner 关闭时 API 404 → 浏览器端 JS
+        # 在 API 404 后渲染明确不可用提示（非空壳）。
+        if not app.config['NUTRITION_ENABLED']:
+            abort(404)
+        return send_file(Path(__file__).resolve().parent.parent / 'static' / 'nutrition.html')
+
     @app.after_request
     def private_response(response):
-        if request.path.startswith('/api/') or request.path in ('/weekly-report', '/manual-entry', '/gear', '/journal', '/training-stats', '/activity-track', '/training-load'):
+        if request.path.startswith('/api/') or request.path in ('/weekly-report', '/manual-entry', '/gear', '/journal', '/training-stats', '/activity-track', '/saved-routes', '/training-load', '/activity-facets', '/activity-zones', '/training-advice', '/videos', '/nutrition'):
             response.headers['Cache-Control'] = 'private, no-store'
         return response
 
@@ -74,11 +193,18 @@ def register_running(app, data_dir='data', limiter=None):
     if limiter is not None:
         limiter.limit('60 per minute')(gear_bp)
     app.register_blueprint(gear_bp)
+    from .saved_routes import make_saved_routes_blueprint
+    routes_bp = make_saved_routes_blueprint(store)
+    if limiter is not None:
+        limiter.limit('60 per minute')(routes_bp)
+    app.register_blueprint(routes_bp)
     from .garmin_routes import make_garmin_blueprint
     garmin_bp = make_garmin_blueprint(app, store, data_dir)
     if limiter is not None:
         limiter.limit('10 per minute')(garmin_bp)
     app.register_blueprint(garmin_bp)
+    from . import dida_sync
+    dida_sync.setup(app, store, data_dir, limiter)
     auth = app.extensions.get('poserun_auth')
     if auth is not None:
         original_delete = auth.delete_user
@@ -86,9 +212,11 @@ def register_running(app, data_dir='data', limiter=None):
         def delete_with_running(uid):
             error = original_delete(uid)
             if error is None:
+                preferences.purge(uid)
                 with store.conn() as conn:
-                    # 先删引用侧（gear_activity/journal_revisions/gear_default/activity_tracks），再删被引用侧，foreign_keys=ON 下不违约。
-                    for table in ('gear_activity', 'gear_default', 'journal_revisions', 'activity_tracks', 'activities', 'activity_revisions', 'gear', 'journal', 'garmin_connection', 'sync_state'):
+                    dida_sync.purge(conn, uid)
+                    # DELETION_ORDER 先删引用侧再删被引用侧，foreign_keys=ON 下不违约。
+                    for table in DELETION_ORDER:
                         conn.execute('DELETE FROM '+table+' WHERE user_id=?', (uid,))
             return error
         auth.delete_user = delete_with_running

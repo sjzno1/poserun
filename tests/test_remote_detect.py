@@ -101,14 +101,14 @@ def test_config_default_off(monkeypatch):
 
 
 def test_config_enabled(monkeypatch, token_file):
-    monkeypatch.setenv('POSERUN_REMOTE_DETECT_URL', 'http://192.168.1.100:8765')
+    monkeypatch.setenv('POSERUN_REMOTE_DETECT_URL', 'http://192.168.1.40:8765')
     monkeypatch.setenv('POSERUN_REMOTE_DETECT_TOKEN_FILE', token_file)
     monkeypatch.setenv('POSERUN_REMOTE_DETECT_BATCH_SIZE', '40')
     cfg = config_from_env()
     assert cfg.enabled is True
     assert cfg.batch_size == 40
     assert cfg.token == TOKEN
-    assert cfg.host == '192.168.1.100' and cfg.port == 8765
+    assert cfg.host == '192.168.1.40' and cfg.port == 8765
 
 
 def test_config_bad_batch_size(monkeypatch, token_file):
@@ -624,7 +624,7 @@ def test_default_codec_is_raw(monkeypatch, token_file):
     for k in list(os.environ):
         if k.startswith('POSERUN_REMOTE_DETECT_'):
             monkeypatch.delenv(k, raising=False)
-    monkeypatch.setenv('POSERUN_REMOTE_DETECT_URL', 'http://192.168.1.100:8765')
+    monkeypatch.setenv('POSERUN_REMOTE_DETECT_URL', 'http://192.168.1.40:8765')
     monkeypatch.setenv('POSERUN_REMOTE_DETECT_TOKEN_FILE', token_file)
     cfg = config_from_env()
     assert cfg.codec == 'raw'

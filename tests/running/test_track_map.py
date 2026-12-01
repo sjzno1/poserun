@@ -323,6 +323,37 @@ def test_flag_exposed_in_dashboard_and_list(web):
     assert c.get('/api/running/activities').json['track_map_enabled'] is False
 
 
+def test_list_has_track_flag_only_when_track_enabled(web):
+    """②地图维度：has_track 逐活动旗标仅当 TRACK_MAP_ENABLED 开才出现在列表。
+
+    关＝列表行形状与既有完全一致（无 has_track 键，前端不渲染轨迹入口，零 DOM 变化）；
+    开＝有轨迹的活动 has_track=True、手工/无轨迹活动 has_track=False（LEFT JOIN 不增行）。
+    """
+    c, uid, app = web
+    assert app.config['TRACK_MAP_ENABLED'] is True
+    aid = upload(c, gpx_bytes(), 'has.gpx').json['activity']['id']
+    r = c.post('/api/running/activities', json={'distance_km': 5, 'duration_min': 30,
+                                                'start_time': '2026-11-15T08:00:00+08:00'})
+    assert r.status_code == 201
+    mid = r.json['activity']['id']
+    rows = {a['id']: a for a in c.get('/api/running/activities').json['activities']}
+    assert rows[aid]['has_track'] is True
+    assert rows[mid]['has_track'] is False
+    assert len(rows) == 2                      # LEFT JOIN 不增行
+    # 旗标关：has_track 键完全消失（前端 undefined → 不渲染轨迹入口）
+    app.config['TRACK_MAP_ENABLED'] = False
+    rows_off = {a['id']: a for a in c.get('/api/running/activities').json['activities']}
+    assert 'has_track' not in rows_off[aid]
+    assert 'has_track' not in rows_off[mid]
+    assert len(rows_off) == 2
+    # subtype 筛选路径同样带 has_track（旗标开时）
+    app.config['TRACK_MAP_ENABLED'] = True
+    app.config['SUBTYPE_BACKFILL_ENABLED'] = True
+    r2 = c.get('/api/running/activities?subtype=unclassified').json
+    assert {a['id'] for a in r2['activities']} == {aid, mid}
+    assert all('has_track' in a for a in r2['activities'])
+
+
 def test_page_route_flag_gate(web):
     c, uid, app = web
     assert c.get('/activity-track?id=1').status_code == 200

@@ -1,0 +1,90 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>活动分面图 · 跑步管理系统</title><link rel="stylesheet" href="/vendor/bootstrap-5.3.0/bootstrap.min.css"><link rel="stylesheet" href="/common.css"><style>
+/* 页面级补充：共享令牌与三主题来自 /common.css 与 /themes/theme-system.css（本地，无 CDN）。
+   纯函数与四联 SVG 构建在 /facet-render.js。四面共享距离横轴，纵向对齐。 */
+.fc-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0}
+.fc-summary div{padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.fc-summary dt{color:var(--muted);font-size:13px;margin-bottom:4px}
+.fc-summary dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+.fc-facet{margin:14px 0}
+.fc-facet h2{font-size:16px;margin:0 0 8px}
+.fc-charthost{width:100%}
+.fc-empty{padding:20px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);background:var(--panel);margin:0}
+.fc-nometrics{padding:24px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);background:var(--panel)}
+#facetStatus{color:var(--muted);min-height:1.5em}
+.fc-axisnote{color:var(--muted);font-size:13px;margin:8px 0 0}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+@media(max-width:700px){.fc-summary{grid-template-columns:repeat(2,1fr)}.fc-facet h2{font-size:15px}}
+</style></head><body><script>window.PAGE='activity-facets';</script><main class="rm-main">
+<nav aria-label="页面导航"><a href="/">总览</a> · <a href="/activities.html">活动档案</a> · <a href="/activity-track" id="trackLink">活动轨迹</a></nav>
+<h1>配速・心率・步频・海拔 分面图</h1>
+<p class="rm-evidence">本人导入逐点指标 · 未核验，不评分、不诊断。图表离线内联 SVG 渲染，无外部网络请求。</p>
+<p role="status" aria-live="polite" id="facetStatus"></p>
+<section class="rm-panel" id="summaryPanel" hidden>
+<h2>活动摘要</h2>
+<dl class="fc-summary" id="facetSummary"></dl>
+<p class="rm-evidence" id="summaryEvidence"></p>
+</section>
+<p class="fc-axisnote" id="axisNote" hidden>四面共享横轴：累计距离（km）；纵轴各自单位邻接标注。缺某指标的面显示「无数据」，不连线、不补零。</p>
+<div id="facetsWrap"></div>
+<div class="fc-nometrics" id="noMetrics" hidden>无指标数据，重新导入后可显示。</div>
+</main><script src="/vendor/bootstrap-5.3.0/bootstrap.bundle.min.js"></script><script src="/common.js"></script><script src="/icons.js"></script><script src="/track-render.js"></script><script src="/facet-render.js"></script><script>
+'use strict';
+var $=function(id){return document.getElementById(id)};
+function renderSummary(a){
+  var s=tmSummary(a);
+  var dl=$('facetSummary');dl.textContent='';
+  [['日期',s.date],['距离',s.distance],['时长',s.duration],['平均配速',s.pace],['来源',s.source]].forEach(function(pair){
+    var div=document.createElement('div');
+    var dt=document.createElement('dt');dt.textContent=pair[0];
+    var dd=document.createElement('dd');dd.textContent=pair[1];
+    div.appendChild(dt);div.appendChild(dd);dl.appendChild(div);
+  });
+  $('summaryEvidence').textContent='活动 #'+a.id+' · 摘要来自导入文件，未核验。';
+  $('summaryPanel').hidden=false;
+}
+function renderFacets(data){
+  var wrap=$('facetsWrap');wrap.textContent='';
+  var samples=data.metrics?data.metrics.samples:[];
+  var built=fcRenderAll(wrap,samples);
+  $('axisNote').hidden=!built.anyData;
+  $('noMetrics').hidden=built.anyData;
+  if(!built.anyData){$('noMetrics').textContent=FC_NO_METRICS_HINT+'。';}
+}
+async function load(){
+  var id=new URLSearchParams(location.search).get('id');
+  if(!id){$('facetStatus').textContent='缺少活动编号：请从活动档案进入。';return;}
+  $('trackLink').href='/activity-track?id='+encodeURIComponent(id);
+  var token=authToken;
+  $('facetStatus').textContent='正在加载分面图…';
+  try{
+    var resp=await apiFetch('/api/running/activities/'+encodeURIComponent(id)+'/facets');
+    if(token !== authToken) return;
+    if(resp.status===404){$('facetStatus').textContent='分面图功能未开启，或活动不存在。';return;}
+    if(resp.status===401){$('facetStatus').textContent='请先登录。';return;}
+    var data=await resp.json();
+    if(token !== authToken) return;
+    if(!resp.ok){$('facetStatus').textContent=data.error||'加载失败。';return;}
+    $('facetStatus').textContent='';
+    renderSummary(data.activity);
+    if(!data.has_metrics){
+      $('facetsWrap').textContent='';
+      $('axisNote').hidden=true;
+      $('noMetrics').hidden=false;
+      $('noMetrics').textContent=FC_NO_METRICS_HINT+'。';
+      return;
+    }
+    renderFacets(data);
+  }catch(err){
+    if(token !== authToken) return;
+    $('facetStatus').textContent='加载失败：'+err.message;
+  }
+}
+window.onAuthReady=function(){
+  $('facetStatus').textContent='';
+  $('facetsWrap').textContent='';
+  $('summaryPanel').hidden=true;
+  $('axisNote').hidden=true;
+  $('noMetrics').hidden=true;
+  load();
+};
+</script></body></html>

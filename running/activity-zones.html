@@ -1,0 +1,166 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>心率・配速区间 · 跑步管理系统</title><link rel="stylesheet" href="/vendor/bootstrap-5.3.0/bootstrap.min.css"><link rel="stylesheet" href="/common.css"><style>
+/* 页面级补充：共享令牌与三主题来自 /common.css 与 /themes/theme-system.css（本地，无 CDN）。
+   纯函数与堆叠条/趋势 SVG 构建在 /zone-render.js。区间由本人阈值切分，不评分、不诊断。 */
+.zn-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0}
+.zn-summary div{padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.zn-summary dt{color:var(--muted);font-size:13px;margin-bottom:4px}
+.zn-summary dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+.zn-block{margin:14px 0}
+.zn-block h3{font-size:15px;margin:0 0 8px}
+.zn-charthost{width:100%}
+.zn-legend{list-style:none;padding:0;margin:8px 0 0;display:flex;flex-wrap:wrap;gap:10px;font-size:13px}
+.zn-legend li{display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+.zn-swatch{display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid var(--line)}
+.zn-empty{padding:18px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);background:var(--panel);margin:0}
+.zn-nometrics{padding:24px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);background:var(--panel)}
+.zn-versions{list-style:none;padding:0;margin:8px 0;font-size:13px;font-variant-numeric:tabular-nums}
+.zn-versions li{padding:4px 0;border-bottom:1px solid var(--line)}
+.zn-form{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:10px 0}
+.zn-form label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.zn-form input,.zn-form select{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)}
+#zoneStatus{color:var(--muted);min-height:1.5em}
+.zn-axisnote{color:var(--muted);font-size:13px;margin:8px 0 0}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+@media(max-width:700px){.zn-summary{grid-template-columns:repeat(2,1fr)}.zn-form{flex-direction:column;align-items:stretch}}
+</style></head><body><script>window.PAGE='activity-zones';</script><main class="rm-main">
+<nav aria-label="页面导航"><a href="/">总览</a> · <a href="/activities.html">活动档案</a> · <a href="/activity-facets" id="facetLink" hidden>分面图</a></nav>
+<h1>心率・配速 区间停留</h1>
+<p class="rm-evidence">区间由本人定义的阈值切分 · 未核验，不评分、不诊断。图表离线内联 SVG 渲染，无外部网络请求。换设备/换来源的趋势分段显示，不跨段连线。</p>
+<p role="status" aria-live="polite" id="zoneStatus"></p>
+<section class="rm-panel" id="thresholdPanel">
+<h2>区间阈值（本人定义）</h2>
+<p class="rm-evidence">阈值按生效时间版本化保存（append-only），历史活动用当时生效的阈值；不覆盖旧版本。心率单位 bpm，配速单位 秒/公里（如 330 表示 5:30/km）。</p>
+<div class="zn-block"><h3>心率阈值版本</h3><ul class="zn-versions" id="hrVersions"></ul></div>
+<div class="zn-block"><h3>配速阈值版本</h3><ul class="zn-versions" id="paceVersions"></ul></div>
+<form class="zn-form" id="thresholdForm">
+<label>指标<select id="thrKind"><option value="hr">心率 (bpm)</option><option value="pace">配速 (秒/km)</option></select></label>
+<label>边界（逗号分隔，升序）<input id="thrBoundaries" type="text" inputmode="decimal" placeholder="如 120,140,160" required></label>
+<label>生效日期<input id="thrEffective" type="date" required></label>
+<button type="submit">保存阈值版本</button>
+</form>
+<p class="rm-evidence" id="thresholdNotice"></p>
+</section>
+<section class="rm-panel" id="activityPanel" hidden>
+<h2>活动区间停留</h2>
+<dl class="zn-summary" id="zoneSummary"></dl>
+<p class="rm-evidence" id="summaryEvidence"></p>
+<div class="zn-block" id="hrBlock"><h3>心率区间</h3><div class="zn-charthost" id="hrStack"></div></div>
+<div class="zn-block" id="paceBlock"><h3>配速区间</h3><div class="zn-charthost" id="paceStack"></div></div>
+<div class="zn-nometrics" id="noMetrics" hidden>无指标数据，重新导入后可显示。</div>
+</section>
+<section class="rm-panel" id="trendPanel">
+<h2>区间趋势（按设备分段）</h2>
+<label class="zn-form"><span>指标</span><select id="trendKind"><option value="hr">心率</option><option value="pace">配速</option></select></label>
+<div id="trendWrap"></div>
+<p class="zn-axisnote" id="trendNote">每段对应一个连续 (来源,设备)；换设备或换来源即断开，不跨段连线（不同设备口径不可直接比较）。纵轴为该活动有效区间时长，横轴为活动次序。</p>
+</section>
+</main><script src="/vendor/bootstrap-5.3.0/bootstrap.bundle.min.js"></script><script src="/common.js"></script><script src="/icons.js"></script><script src="/zone-render.js"></script><script>
+'use strict';
+var $=function(id){return document.getElementById(id)};
+var ZN_DEFS=znZoneDefs();
+function defFor(kind){return ZN_DEFS.filter(function(d){return d.key===kind})[0];}
+function renderVersions(kind,versions){
+  var ul=$(kind==='hr'?'hrVersions':'paceVersions');ul.textContent='';
+  var def=defFor(kind);
+  if(!versions||!versions.length){var li=document.createElement('li');li.textContent=ZN_NO_THRESHOLD_HINT;ul.appendChild(li);return;}
+  versions.forEach(function(v){var li=document.createElement('li');li.textContent=znThresholdLabel(v,def);ul.appendChild(li);});
+}
+async function loadThresholds(){
+  var token=authToken;
+  var hr=await apiFetch('/api/running/zones/thresholds?kind=hr');
+  var pace=await apiFetch('/api/running/zones/thresholds?kind=pace');
+  if(token!==authToken)return;
+  if(hr.ok){var hd=await hr.json();renderVersions('hr',hd.thresholds);}
+  if(pace.ok){var pd=await pace.json();renderVersions('pace',pd.thresholds);}
+}
+function renderSummary(a){
+  var dl=$('zoneSummary');dl.textContent='';
+  [['日期',(a.start_time||'').slice(0,10)],['距离',a.distance_m==null?'—':(a.distance_m/1000).toFixed(2)+' km'],['时长',znDuration(a.duration_s)],['来源',a.source||'—']].forEach(function(pair){
+    var div=document.createElement('div');var dt=document.createElement('dt');dt.textContent=pair[0];
+    var dd=document.createElement('dd');dd.textContent=pair[1];div.appendChild(dt);div.appendChild(dd);dl.appendChild(div);
+  });
+  $('summaryEvidence').textContent='活动 #'+a.id+' · 区间按本人阈值切分，未核验。';
+}
+function renderStacks(data){
+  var anyData=false;
+  ZN_DEFS.forEach(function(def){
+    var host=$(def.key==='hr'?'hrStack':'paceStack');host.textContent='';
+    var tiz=data?data[def.key]:null;
+    var built=znRenderStack(host,tiz,def);
+    if(!built.hasData){
+      var p=document.createElement('p');p.className='zn-empty';
+      var reason=tiz&&tiz.reason;
+      p.textContent=reason==='no_metrics'?ZN_NO_METRICS_HINT+'。':reason==='no_series'?'该指标无有效逐点序列，不分区。':ZN_NO_THRESHOLD_HINT;
+      host.appendChild(p);
+    }else{anyData=true;}
+  });
+  return anyData;
+}
+async function loadActivity(id){
+  var token=authToken;
+  $('activityPanel').hidden=false;
+  $('facetLink').hidden=false;$('facetLink').href='/activity-facets?id='+encodeURIComponent(id);
+  var resp=await apiFetch('/api/running/activities/'+encodeURIComponent(id)+'/zones');
+  if(token!==authToken)return;
+  if(resp.status===404){$('zoneStatus').textContent='区间功能未开启，或活动不存在。';return;}
+  if(resp.status===401){$('zoneStatus').textContent='请先登录。';return;}
+  var data=await resp.json();
+  if(token!==authToken)return;
+  if(!resp.ok){$('zoneStatus').textContent=data.error||'加载失败。';return;}
+  $('zoneStatus').textContent='';
+  renderSummary(data.activity);
+  var any=renderStacks(data);
+  $('noMetrics').hidden=any;
+  if(!any){$('noMetrics').textContent='该活动暂无可显示的区间（缺阈值或缺指标）；保存阈值或重新导入后可显示。';}
+}
+async function loadTrend(){
+  var token=authToken;
+  var kind=$('trendKind').value;
+  var wrap=$('trendWrap');wrap.textContent='';
+  var resp=await apiFetch('/api/running/zones/trend?kind='+encodeURIComponent(kind));
+  if(token!==authToken)return;
+  if(!resp.ok){var ed=await resp.json();wrap.textContent=ed.error||'趋势加载失败。';return;}
+  var data=await resp.json();
+  if(token!==authToken)return;
+  var built=znRenderTrend(wrap,data,defFor(kind));
+  if(!built.anyData){var p=document.createElement('p');p.className='zn-empty';p.textContent='暂无可连线的区间趋势（需同设备≥2 条有效区间活动）。';wrap.appendChild(p);}
+}
+async function loadAll(){
+  var id=new URLSearchParams(location.search).get('id');
+  $('zoneStatus').textContent='正在加载区间…';
+  try{
+    await loadThresholds();
+    if(id){await loadActivity(id);}else{$('zoneStatus').textContent='';}
+    await loadTrend();
+  }catch(err){$('zoneStatus').textContent='加载失败：'+err.message;}
+}
+$('thresholdForm').onsubmit=async function(e){
+  e.preventDefault();
+  var button=e.target.querySelector('button');button.disabled=true;
+  var kind=$('thrKind').value;
+  var boundaries=znParseBoundaries($('thrBoundaries').value);
+  var notice=$('thresholdNotice');
+  if(!boundaries){notice.textContent='边界须为数字（逗号分隔）；请检查输入。';button.disabled=false;return;}
+  var token=authToken;
+  try{
+    var resp=await apiFetch('/api/running/zones/thresholds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:kind,boundaries:boundaries,effective_from:$('thrEffective').value})});
+    if(token!==authToken)return;
+    var data=await resp.json();
+    if(!resp.ok){notice.textContent=data.error||'保存失败。';return;}
+    notice.textContent='已保存 v'+data.threshold.version+'（'+data.threshold.effective_from+' 起）。';
+    $('thrBoundaries').value='';
+    await loadThresholds();
+    var id=new URLSearchParams(location.search).get('id');
+    if(id)await loadActivity(id);
+    await loadTrend();
+  }catch(err){if(token===authToken)notice.textContent='保存失败：'+err.message;}
+  finally{button.disabled=false;}
+};
+$('trendKind').onchange=function(){loadTrend().catch(function(e){$('zoneStatus').textContent=e.message;});};
+window.onAuthReady=function(){
+  $('zoneStatus').textContent='';
+  $('activityPanel').hidden=true;$('noMetrics').hidden=true;$('facetLink').hidden=true;
+  var d=new Date();$('thrEffective').value=d.toISOString().slice(0,10);
+  loadAll();
+};
+</script></body></html>

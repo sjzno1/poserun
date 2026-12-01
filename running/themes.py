@@ -5,6 +5,7 @@ THEMES = ('clarion', 'nightlab', 'fieldnote')
 
 
 def register_themes(app, db_path, limiter=None):
+    app.extensions['profile_preferences_path'] = db_path
     with sqlite3.connect(db_path) as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS theme_preferences (user_id INTEGER PRIMARY KEY, theme TEXT NOT NULL DEFAULT 'clarion')")
 

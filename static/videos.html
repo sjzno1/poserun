@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>入门动作视频库 - PoseRun 跑姿分析系统</title>
+    <link href="/vendor/bootstrap-5.3.0/bootstrap.min.css" rel="stylesheet">
+    <link href="/common.css" rel="stylesheet">
+</head>
+<body>
+    <script>window.PAGE = 'videos';</script>
+    <div class="container-fluid">
+        <div class="row justify-content-center">
+            <div class="col-md-11 py-4">
+                <div class="card">
+                    <div class="card-header">
+                        <h5 class="mb-0"><i class="fas fa-video me-2"></i>入门动作视频库</h5>
+                    </div>
+                    <div class="card-body">
+                        <p class="text-muted mb-0">已授权的动作教学视频，支持慢放（0.25×–1×）与文字替代。视频源文件只读、不复制；到期或下架的条目自动隐藏。</p>
+                    </div>
+                </div>
+                <div id="videoMount"></div>
+            </div>
+        </div>
+    </div>
+    <script src="/vendor/bootstrap-5.3.0/bootstrap.bundle.min.js"></script>
+    <script src="/common.js"></script>
+    <script src="/icons.js"></script>
+    <script src="/running.js"></script>
+    <style>
+    /* 入门动作视频库面板（P3 缺口批切片⑧）：只用三主题 token（clarion/nightlab/fieldnote，经 common.js 注入 /themes/theme-system.css）。 */
+    .video-panel{padding:16px 20px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);margin-top:16px}
+    .video-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:8px}
+    .video-head h2{margin:0;font-size:18px}
+    .video-badge{padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--accent);color:var(--accent);background:var(--soft)}
+    .video-cat{margin:14px 0 6px;font-size:15px;font-weight:600}
+    .video-items{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:6px}
+    .video-item{display:flex;flex-wrap:wrap;align-items:center;gap:10px;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);cursor:pointer;text-align:left;font-size:14px;font-variant-numeric:tabular-nums}
+    .video-item[aria-current="true"]{border-color:var(--accent)}
+    .video-angle{padding:2px 8px;border-radius:999px;font-size:12px;border:1px solid var(--line);color:var(--muted)}
+    .video-player{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+    .video-player video{display:block;width:100%;max-width:100%;border-radius:8px;background:var(--soft);min-height:120px}
+    .video-rates{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+    .video-rate{padding:6px 10px;min-height:40px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+    .video-alt{margin-top:8px;padding:10px 12px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);font-size:14px}
+    .video-license{margin:8px 0 0;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+    .video-status{min-height:1.5em;margin:8px 0 0;color:var(--muted);font-size:13px}
+    #videoMount :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+    @media(max-width:700px){.video-item{gap:6px}.video-player{padding:8px}}
+    </style>
+    <script>
+        function onAuthReady(user) { rmReady(); }
+    </script>
+</body>
+</html>

@@ -1,0 +1,214 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>训练建议 · 跑步管理系统</title><link rel="stylesheet" href="/vendor/bootstrap-5.3.0/bootstrap.min.css"><link rel="stylesheet" href="/common.css"><style>
+/* 页面级补充：共享令牌与三主题来自 /common.css 与 /themes/theme-system.css（本地，无 CDN）。
+   建议由确定性规则模板基于本人已有分析数据生成：数字忠实、引用存在、不诊断、无输入不推断。 */
+.ta-list{list-style:none;padding:0;margin:12px 0;display:flex;flex-direction:column;gap:12px}
+.ta-item{padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.ta-badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--line);margin-bottom:8px}
+.ta-caution .ta-badge{color:var(--accent);border-color:var(--accent);background:var(--soft)}
+.ta-info .ta-badge{color:var(--green);border-color:var(--green);background:var(--soft)}
+.ta-text{margin:0 0 8px;font-weight:600;font-variant-numeric:tabular-nums}
+.ta-evidence{margin:0;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ta-empty{padding:18px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);background:var(--panel);margin:0}
+.ta-form{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:10px 0}
+.ta-form label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.ta-form select{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)}
+.ta-meta{list-style:none;padding:0;margin:8px 0;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.ta-meta li{padding:4px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+/* 解释层（2.18.0）：可展开『为什么这么练』＋恢复上下文卡（原生 details/summary，移动端可用） */
+.ta-why{margin:8px 0 0;border:1px solid var(--line);border-radius:6px;background:var(--soft)}
+.ta-why summary{cursor:pointer;padding:8px 12px;font-size:13px;font-weight:600;color:var(--ink);list-style:none}
+.ta-why summary::-webkit-details-marker{display:none}
+.ta-why summary::before{content:'▸ ';color:var(--muted)}
+.ta-why[open] summary::before{content:'▾ '}
+.ta-why-body{padding:0 12px 10px;margin:0}
+.ta-why-body p{margin:0 0 6px;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ta-why-body p:last-child{margin-bottom:0}
+.rc-list{list-style:none;padding:0;margin:8px 0;display:flex;flex-direction:column;gap:8px}
+.rc-item{display:flex;justify-content:space-between;gap:12px;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--panel);font-size:14px}
+.rc-label{color:var(--muted)}
+.rc-value{font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink);overflow-wrap:anywhere;text-align:right}
+.rc-value.rc-na{color:var(--muted);font-weight:400}
+#recoveryNote{color:var(--muted);font-size:13px}
+#adviceStatus{color:var(--muted);min-height:1.5em}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+@media(max-width:700px){.ta-form{flex-direction:column;align-items:stretch}.ta-item{padding:12px}}
+</style></head><body><script>window.PAGE='training-advice';</script><main class="rm-main">
+<nav aria-label="页面导航"><a href="/">总览</a> · <a href="/activities.html">活动档案</a> · <a href="/training-load">训练负荷</a> · <a href="/activity-zones">心率・配速区间</a></nav>
+<h1>训练建议（规则模板）</h1>
+<p class="rm-evidence">由确定性规则模板基于本人已有分析数据（训练负荷/心率区间/周统计）生成 · 未核验，不评分、不诊断。数字忠实于输入数据，证据引用真实数据窗口；无足够数据时不给推断。离线计算，无外部网络请求，不调用任何模型。</p>
+<p role="status" aria-live="polite" id="adviceStatus"></p>
+<section class="rm-panel" aria-label="训练建议列表">
+<h2>本人训练建议</h2>
+<form class="ta-form" id="adviceForm">
+<label>负荷窗口<select id="adviceDays"><option value="30">30 天</option><option value="90" selected>90 天</option><option value="180">180 天</option><option value="365">365 天</option></select></label>
+<button type="submit">重新生成</button>
+</form>
+<ul class="ta-list" id="adviceList" aria-label="建议条目"></ul>
+<p class="ta-empty" id="adviceEmpty" hidden></p>
+<p class="rm-evidence" id="adviceDisclaimer"></p>
+</section>
+<section class="rm-panel" aria-label="恢复上下文（近7天）">
+<h2>恢复上下文（近 7 天健康分片）</h2>
+<p class="rm-evidence" id="recoveryNote"></p>
+<ul class="rc-list" id="recoveryList" aria-label="恢复指标"></ul>
+</section>
+<section class="rm-panel" aria-label="规则与证据口径">
+<h2>规则集与口径（可审计）</h2>
+<ul class="ta-meta" id="adviceMeta"></ul>
+</section>
+</main><script src="/vendor/bootstrap-5.3.0/bootstrap.bundle.min.js"></script><script src="/common.js"></script><script src="/icons.js"></script><script>
+'use strict';
+var $ = function (id) { return document.getElementById(id); };
+var TA_EMPTY = '暂无足够数据，无法生成训练建议。';
+var TA_NO_RULE = '已有分析数据，当前没有触发规则的建议。';
+// 纯函数：只产描述符，不触 DOM（node 可测缝）；数字与文案忠实于后端载荷，不改写不推断。
+function taEmptyText(payload) {
+  if (!payload.has_advice) return payload.no_data_text || TA_EMPTY;
+  if (!(payload.advice || []).length) return TA_NO_RULE;
+  return null;
+}
+function taAdviceItems(payload) {
+  return (payload.advice || []).map(function (a) {
+    var ev = a.evidence || {};
+    return {
+      severity: a.severity === 'caution' ? 'caution' : 'info',
+      badge: a.severity === 'caution' ? '注意' : '提示',
+      badgeLabel: a.severity === 'caution' ? '注意事项' : '一般提示',
+      text: a.text,
+      evidence: '证据：' + (ev.source || '—') + ' · 窗口 ' + JSON.stringify(ev.window || null) +
+        ' · 数值 ' + JSON.stringify(ev.values || null) + ' · 规则 ' + a.rule_id + '（' + a.rule_set_version + '）'
+    };
+  });
+}
+// 解释层（2.18.0）纯函数：why 描述符＋恢复上下文行/注记。只产描述符，不触 DOM（node 可测缝）；
+// 数值与文案忠实于后端载荷，不改写不推断；无数据字段 → 『暂无』。
+function taWhyDescriptor(a) {
+  var w = a && a.why;
+  if (!w) return null;
+  var t = w.trigger || {};
+  var lines = ['触发数据：' + (t.source || '—') + ' · 窗口 ' + JSON.stringify(t.window || null) +
+    ' · 数值 ' + JSON.stringify(t.values || null)];
+  if (w.reading) lines.push('解读：' + w.reading);
+  if ((w.refs || []).length) lines.push('引用：' + w.refs.join('、'));
+  return { summary: '为什么这么练', lines: lines };
+}
+function taRecoveryRows(rc) {
+  rc = rc || {};
+  function fmt(v, unit) {
+    return (v === null || v === undefined) ? null : String(v) + (unit || '');
+  }
+  return [
+    ['睡眠（近 7 天平均）', fmt(rc.sleep_avg_minutes, ' 分钟/天')],
+    ['压力（近 7 天平均）', fmt(rc.stress_avg)],
+    ['HRV（近 7 天平均）', fmt(rc.hrv_avg_ms, ' ms')],
+    ['Body Battery（最近一次结束值）', fmt(rc.body_battery_last_end)],
+  ];
+}
+function taRecoveryNote(rc) {
+  rc = rc || {};
+  if (!rc.has_recovery) return '暂无近 7 天健康分片数据（无数据指标显示『暂无』，不做推断）。';
+  var w = rc.window || {};
+  return '窗口 ' + (w.start || '—') + ' 至 ' + (w.end || '—') + '（近 ' + (w.days || 7) + ' 天，佳明健康分片）。';
+}
+function taMetaRows(payload) {
+  var rows = [['规则集版本', payload.rule_set_version], ['负荷窗口', (payload.days || '—') + ' 天'],
+    ['时区', payload.timezone || '—'], ['生成时间（UTC）', payload.generated_at || '—']];
+  if (payload.explanation_version) rows.push(['解释层版本', payload.explanation_version]);
+  var th = (payload.assumptions || {}).thresholds;
+  if (th) {
+    rows.push(['负荷档位阈值', 'TSB 深疲劳 < ' + th.tsb_deep + '；疲劳偏高 < ' + th.tsb_high +
+      '；平衡 ≤ ' + th.tsb_balanced_hi + '；ACWR > ' + th.acwr_limit + '（沿用负荷 interpret）']);
+    rows.push(['强度分布阈值', '最高 ' + th.high_zone_count + ' 区间停留占比 > ' + th.high_intensity_pct_limit + '%']);
+    rows.push(['周跑量阈值', '完整自然周环比增幅 > ' + th.weekly_increase_limit_pct + '%']);
+  }
+  ((payload.assumptions || {}).rules || []).forEach(function (r) { rows.push(['规则', r]); });
+  return rows;
+}
+// DOM 装配：一律 createElement/textContent，禁止 HTML 字符串插入（服务端文案按不可信文本处理）。
+function taRender(payload) {
+  var list = $('adviceList'); list.replaceChildren();
+  var empty = $('adviceEmpty');
+  var emptyText = taEmptyText(payload);
+  if (emptyText !== null) { empty.textContent = emptyText; empty.hidden = false; }
+  else {
+    empty.hidden = true;
+    var rawAdvices = payload.advice || [];
+    taAdviceItems(payload).forEach(function (a, i) {
+      var li = document.createElement('li');
+      li.className = 'ta-item ' + (a.severity === 'caution' ? 'ta-caution' : 'ta-info');
+      var badge = document.createElement('span');
+      badge.className = 'ta-badge'; badge.textContent = a.badge;
+      badge.setAttribute('aria-label', a.badgeLabel);
+      var text = document.createElement('p'); text.className = 'ta-text'; text.textContent = a.text;
+      var ev = document.createElement('p'); ev.className = 'ta-evidence'; ev.textContent = a.evidence;
+      li.append(badge, text, ev);
+      var wd = taWhyDescriptor(rawAdvices[i]);
+      if (wd) {
+        var det = document.createElement('details');
+        det.className = 'ta-why';
+        var sum = document.createElement('summary');
+        sum.textContent = wd.summary;
+        var body = document.createElement('div');
+        body.className = 'ta-why-body';
+        wd.lines.forEach(function (ln) {
+          var p = document.createElement('p'); p.textContent = ln; body.append(p);
+        });
+        det.append(sum, body);
+        li.append(det);
+      }
+      list.append(li);
+    });
+  }
+  $('adviceDisclaimer').textContent = payload.disclaimer || '';
+  // 恢复上下文卡：有数据显示数值、无数据显示『暂无』（不推断）。
+  var rc = payload.recovery_context;
+  $('recoveryNote').textContent = taRecoveryNote(rc);
+  var rlist = $('recoveryList'); rlist.replaceChildren();
+  taRecoveryRows(rc).forEach(function (pair) {
+    var li = document.createElement('li');
+    li.className = 'rc-item';
+    var label = document.createElement('span');
+    label.className = 'rc-label'; label.textContent = pair[0];
+    var val = document.createElement('span');
+    val.className = 'rc-value' + (pair[1] === null ? ' rc-na' : '');
+    val.textContent = pair[1] === null ? '暂无' : pair[1];
+    li.append(label, val);
+    rlist.append(li);
+  });
+  var meta = $('adviceMeta'); meta.replaceChildren();
+  taMetaRows(payload).forEach(function (pair) {
+    var li = document.createElement('li'); li.textContent = pair[0] + '：' + pair[1]; meta.append(li);
+  });
+}
+let taRetired = false;
+window.addEventListener('pagehide', function () { taRetired = true; });
+async function taLoad() {
+  var status = $('adviceStatus');
+  status.textContent = '正在基于本人数据生成建议…';
+  var token = authToken;
+  try {
+    var r = await apiFetch('/api/running/training-advice?days=' + encodeURIComponent($('adviceDays').value), { cache: 'no-store' });
+    if (taRetired || token !== authToken || token !== localStorage.getItem('poserun_token')) return;
+    var d = await r.json();
+    if (taRetired || token !== authToken || token !== localStorage.getItem('poserun_token')) return;
+    if (!r.ok) { status.textContent = d.error || '加载失败。'; return; }
+    taRender(d);
+    status.textContent = d.has_advice ? ('已生成 ' + d.advice.length + ' 条建议（规则模板，非医疗建议）。') : '暂无足够数据。';
+  } catch (e) {
+    if (!taRetired && token === authToken) status.textContent = '加载失败：' + e.message;
+  }
+}
+window.onAuthReady = function (user) {
+  if (!user) return;
+  $('adviceStatus').textContent = '';
+  $('adviceList').replaceChildren();
+  $('adviceEmpty').hidden = true;
+  $('adviceForm').addEventListener('submit', function (e) { e.preventDefault(); taLoad(); });
+  $('adviceDays').addEventListener('change', taLoad);
+  taLoad();
+};
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { TA_EMPTY, TA_NO_RULE, taEmptyText, taAdviceItems, taMetaRows,
+                     taWhyDescriptor, taRecoveryRows, taRecoveryNote };
+}
+</script></body></html>

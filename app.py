@@ -112,6 +112,19 @@ profile_engine = PersonalizedEngine(profile_store)
 from running.themes import register_themes
 register_themes(app, profile_store.db_path, limiter=limiter)
 app.config['GARMIN_LIVE_ENABLED'] = os.environ.get('GARMIN_LIVE_ENABLED') == '1'
+app.config['GARMIN_AUTO_SYNC_ENABLED'] = os.environ.get('GARMIN_AUTO_SYNC_ENABLED') == '1'
+# 切片A：佳明 API FIT 下载（默认关＝零行为变化；预算/冷却走既有 per-user 账本）。
+app.config['GARMIN_API_FIT_ENABLED'] = os.environ.get('GARMIN_API_FIT_ENABLED') == '1'
+# 切片B：subtype 历史回填＋列表筛选（默认关＝端点404＋UI隐藏＋列表API忽略参数，零行为变化）。
+app.config['SUBTYPE_BACKFILL_ENABLED'] = os.environ.get('SUBTYPE_BACKFILL_ENABLED') == '1'
+# 切片C：健康分片（默认关＝读/拉取端点404＋UI卡片隐藏，零行为变化）。
+app.config['GARMIN_HEALTH_SHARDS_ENABLED'] = os.environ.get('GARMIN_HEALTH_SHARDS_ENABLED') == '1'
+# P3 缺口批切片⑩：佳明数据导出 ZIP 全量导入（含 GPS），默认关＝零行为变化。
+app.config['GARMIN_ZIP_IMPORT_ENABLED'] = os.environ.get('GARMIN_ZIP_IMPORT_ENABLED') == '1'
+# P3 缺口批切片⑧：入门动作视频库（只读零拷贝、授权元数据＋到期自动下架），默认关＝零行为变化。
+app.config['VIDEO_LIBRARY_ENABLED'] = os.environ.get('VIDEO_LIBRARY_ENABLED') == '1'
+# P3 缺口批切片⑨（营养）：长跑补给与饮水卡（确定性规则内容＋本人偏好过滤），默认关＝零行为变化。
+app.config['NUTRITION_ENABLED'] = os.environ.get('NUTRITION_ENABLED') == '1'
 from running import register_running
 running_store = register_running(app, data_dir=os.environ.get('POSERUN_DATA_DIR', 'data'), limiter=limiter)
 
@@ -179,6 +192,11 @@ auth_manager.delete_user = _delete_user_with_history
 
 # 配置
 app.config['MAX_CONTENT_LENGTH'] = 100 * 1024 * 1024  # 最大100MB
+if app.config['GARMIN_ZIP_IMPORT_ENABLED']:
+    # P3 缺口批切片⑩：旗标开时请求体上限须容纳佳明导出 ZIP（默认 200MB；与 Caddy request_body 协调，生产另调）
+    from running.garmin_zip_import import DEFAULT_GARMIN_ZIP_MAX_BYTES
+    _max_zip = int(os.environ.get('GARMIN_ZIP_MAX_BYTES', str(DEFAULT_GARMIN_ZIP_MAX_BYTES)))
+    app.config['MAX_CONTENT_LENGTH'] = max(app.config['MAX_CONTENT_LENGTH'], _max_zip + 1024 * 1024)
 ALLOWED_EXTENSIONS = {'mp4', 'avi', 'mov', 'mkv', 'webm'}
 UPLOAD_FOLDER = 'uploads'
 REPORTS_FOLDER = 'reports'
@@ -1577,6 +1595,20 @@ def export_report_format(record_id, fmt):
         return jsonify({'error': f'该报告的 {fmt.upper()} 版本不存在（旧记录可能仅单一格式，重新分析可生成双格式）'}), 404
     _audit('report_download', target=target, detail=f'导出{fmt.upper()}报告')
     return send_file(path, as_attachment=True, download_name=target)
+
+
+# OpenAPI spec 端点（C.4）：OPENAPI_SPEC_ENABLED 门控，默认关＝路由不注册＝真实 404。
+# 产物由 tools/openapi_gen.py 离线生成到 docs/openapi.json（不入 static/，无静态旁路）。
+# 不经过 auth 拦截器（before_request 在 /api/ 前缀下才要求 session），spec 本身
+# 不含敏感数据（生成器 validate_spec 强制拒绝）。
+if os.environ.get('OPENAPI_SPEC_ENABLED') == '1':
+    _OPENAPI_SPEC_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'docs', 'openapi.json')
+
+    @app.route('/openapi.json', methods=['GET'])
+    def openapi_spec():
+        if not os.path.isfile(_OPENAPI_SPEC_PATH):
+            return jsonify({'error': 'spec 未生成，请先运行 python tools/openapi_gen.py'}), 503
+        return send_file(_OPENAPI_SPEC_PATH, mimetype='application/json', as_attachment=False)
 
 
 # 错误处理

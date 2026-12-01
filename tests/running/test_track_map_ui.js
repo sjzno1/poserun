@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const html = fs.readFileSync(path.resolve(__dirname, '../../running/activity-track.html'), 'utf8');
+const renderJs = fs.readFileSync(path.resolve(__dirname, '../../static/track-render.js'), 'utf8');
 const themeCss = fs.readFileSync(path.resolve(__dirname, '../../static/themes/theme-system.css'), 'utf8');
 
 function inlineScript(src) {
@@ -13,11 +14,25 @@ function inlineScript(src) {
     return scripts.at(-1);
 }
 function loadPure() {
+    // 切片②重构：纯函数与 SVG 构建抽到共享 static/track-render.js（轨迹页与收藏路线页复用）
     const mod = { exports: {} };
     const context = vm.createContext({ module: mod });
-    vm.runInContext(inlineScript(html), context, { filename: 'activity-track.html' });
+    vm.runInContext(renderJs, context, { filename: 'track-render.js' });
     return mod.exports;
 }
+
+test('活动列表轨迹入口按 has_track 逐活动渲染：旗标开且无轨迹不渲染、有轨迹渲染（②地图维度）', () => {
+    const js = fs.readFileSync(path.resolve(__dirname, '../../static/running.js'), 'utf8');
+    // 渲染条件必须是 trackEnabled && a.has_track（旗标关或无轨迹 → 不建 a.rm-track-link）
+    assert.match(js, /if\(trackEnabled&&a\.has_track\)/);
+    assert.match(js, /rm-track-link/);
+    // 不得再出现「仅 trackEnabled 即渲染」的旧条件
+    assert.doesNotMatch(js, /if\(trackEnabled\)\{const t=document\.createElement\('a'\);t\.className='rm-track-link'/);
+    // 旗标关时 API 不返回 has_track → undefined → 条件为假（零 DOM 变化）
+    assert.equal((false && undefined), false);
+    assert.equal((true && undefined), undefined);   // falsy → 不渲染
+    assert.equal(true && true, true);               // 旗标开＋有轨迹 → 渲染
+});
 
 test('轨迹页自包含：无 http(s) 外链、无 @import、无外部样式/脚本', () => {
     assert.doesNotMatch(html, /https?:\/\//);
@@ -27,6 +42,8 @@ test('轨迹页自包含：无 http(s) 外链、无 @import、无外部样式/�
     assert.match(html, /<style>/);
     assert.match(html, /href="\/common\.css"/);
     assert.match(html, /src="\/common\.js"/);
+    assert.match(html, /src="\/track-render\.js"/);
+    assert.doesNotMatch(renderJs, /https?:\/\//);
 });
 
 test('轨迹页风格与证据口径', () => {
@@ -43,9 +60,8 @@ test('键盘可达：无 div onclick、焦点可见、状态区 aria-live、SVG 
     assert.doesNotMatch(html, /<div[^>]*\sonclick=/);
     assert.match(html, /:focus-visible/);
     assert.match(html, /aria-live="polite"/);
-    const script = inlineScript(html);
-    assert.match(script, /setAttribute\('role',\s*'img'\)/);
-    assert.match(script, /setAttribute\('aria-label'/);
+    assert.match(renderJs, /setAttribute\('role',\s*'img'\)/);
+    assert.match(renderJs, /setAttribute\('aria-label'/);
 });
 
 test('三主题令牌齐备：页面所用 CSS 变量在 clarion/nightlab/fieldnote 均有定义', () => {

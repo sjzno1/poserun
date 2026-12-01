@@ -10,12 +10,12 @@
 #journalForm input:focus,#journalForm textarea:focus,#journalFilter input:focus{outline:3px solid var(--accent,#165cc6);outline-offset:1px}
 #journalForm button,#journalFilter button{min-height:44px;margin:8px 8px 8px 0;padding:8px 18px;border-radius:8px;border:1px solid var(--accent,#165cc6);background:var(--soft,#e9f1ff);color:var(--accent,#165cc6);font-weight:600;cursor:pointer}
 #journalForm button:disabled{opacity:.55;cursor:wait}
-#journalForm button[type=submit]{background:var(--accent,#165cc6);color:#fff}
+#journalForm button[type=submit]{background:var(--accent,#165cc6);color:var(--on-accent,#fff)}
 .rm-evidence-tag{display:inline-block;padding:2px 10px;border:1px solid var(--line,#dce4ec);border-radius:999px;background:var(--soft,#e9f1ff);color:var(--ink,inherit);font-size:13px}
-.rm-private-tag{border-color:#b48a00;color:#8a6a00}
+.rm-private-tag{border-color:var(--private);color:var(--private)}
 #journalList li{display:grid;gap:6px}
 #journalList .rm-actions button,#revisionPanel button{min-height:40px;margin:0 8px 0 0;padding:6px 14px;border-radius:8px;border:1px solid var(--line,#dce4ec);background:var(--panel,#fff);color:var(--ink,inherit);cursor:pointer}
-#journalList .rm-actions button.rm-danger{border-color:#e74c3c;color:#e74c3c}
+#journalList .rm-actions button.rm-danger{border-color:var(--danger);color:var(--danger)}
 #journalList .rm-body{white-space:pre-wrap;overflow-wrap:break-word}
 #journalList li>p:first-child,#revisionList li{font-variant-numeric:tabular-nums}
 #revisionPanel ol{padding-left:24px}

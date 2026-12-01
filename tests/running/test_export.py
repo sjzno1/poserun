@@ -295,18 +295,20 @@ def test_flag_toggle_and_dashboard_exposure(web):
 
 def test_no_schema_change(web):
     c, uid, app = web
-    from running.running_store import SCHEMA_VERSION
-    assert SCHEMA_VERSION == 5
     store = app.extensions['running_store']
     _add(store, 1, '2026-05-01T02:00:00+00:00', file_sha256='synthetic-schema')
+    with store.conn() as conn:
+        version_before = conn.execute('PRAGMA user_version').fetchone()[0]
     c.get('/api/running/export?format=csv')
     c.get('/api/running/export?format=json')
     db = sqlite3.connect(store.path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 5
+        assert db.execute('PRAGMA user_version').fetchone()[0] == version_before
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert tables == {'activities', 'garmin_connection', 'sync_state', 'activity_revisions',
                           'gear', 'gear_activity', 'gear_default', 'journal', 'journal_revisions',
-                          'laps', 'activity_tracks'}
+                          'laps', 'activity_tracks', 'saved_routes', 'activity_metrics', 'zone_thresholds',
+                              'training_plan', 'garmin_import_jobs', 'video_asset', 'nutrition_pref',
+                              'health_shards'}
     finally:
         db.close()

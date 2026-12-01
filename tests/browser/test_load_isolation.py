@@ -91,7 +91,10 @@ def test_load_isolation_browser(tmp_path):
         load_each = 60 * dhr * 0.64 * math.exp(1.92 * dhr)  # 独立直式 ≈100.44029272374173
         a_ids = []
         for k in offsets:
-            start = (now_utc - timedelta(days=k, hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+            # 锚定 today-k 的 BJT 正午：BJT 00:00–01:00 窗口内 now-1h 会跨午夜，
+            # 服务端按 BJT 日期分桶比手算参考早一天（日期边界 flake，与负荷算法无关）
+            start = (datetime.combine(today - timedelta(days=k), datetime.min.time(), tzinfo=BJT)
+                     + timedelta(hours=12)).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
             s, j = http_json(base, '/api/running/activities', tokens['load_a'], method='POST',
                              body={'start_time': start, 'distance_km': 5.0,
                                    'duration_min': 60, 'avg_hr': 150,
@@ -228,7 +231,8 @@ def test_load_isolation_browser(tmp_path):
 
             # B 建一条本人活动（30min 无 hr → fallback 15）→ reload 只见本人形态
             s, j = http_json(base, '/api/running/activities', tokens['load_b'], method='POST',
-                             body={'start_time': (now_utc - timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                             body={'start_time': (datetime.combine(today, datetime.min.time(), tzinfo=BJT)
+                                                  + timedelta(hours=12)).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                                    'distance_km': 3.0, 'duration_min': 30, 'notes': 'B-UNIQUE-负荷隔离'})
             assert s == 201, j
             page.reload()

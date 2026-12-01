@@ -8,7 +8,7 @@ from .weekly_report import DEFAULT_ZONE, REAL_SOURCE
 PB_MIN_DISTANCE_M = 5000  # 最快均配资格：整条活动距离 ≥ 5km（无逐点数据，不插算分段）
 
 
-def training_stats(store, uid, year, zone=DEFAULT_ZONE, now=None):
+def training_stats(store, uid, year, zone=DEFAULT_ZONE, now=None, *, paired_pace=False):
     """所选年的月度/年度聚合＋PB＋最近 12 周趋势；全部按 uid 过滤。"""
     zone_info = ZoneInfo(zone)
     local_now = (now or datetime.now(timezone.utc)).astimezone(zone_info)
@@ -42,12 +42,18 @@ def training_stats(store, uid, year, zone=DEFAULT_ZONE, now=None):
         distance_km = rounded(sum(meters) / 1000, 2) if meters else None
         duration_s = sum(seconds) if seconds else None
         pace = None
-        if meters and seconds:
+        coverage = {}
+        if paired_pace:
+            pairs = [a for a in activities if (a['distance_m'] or 0) > 0 and (a['duration_s'] or 0) > 0]
+            coverage['pace_sample_count'] = len(pairs)
+            total_m = sum(a['distance_m'] for a in pairs)
+            total_s = sum(a['duration_s'] for a in pairs)
+        else:
             total_m, total_s = sum(meters), sum(seconds)
-            if total_m > 0 and total_s > 0:
-                pace = rounded(total_s * 1000 / total_m, 1)  # 总时长/总距离，非均值的均值
+        if total_m > 0 and total_s > 0:
+            pace = rounded(total_s * 1000 / total_m, 1)  # 总时长/总距离，非均值的均值
         return dict(count=count, distance_km=distance_km, duration_s=duration_s,
-                    avg_pace_s_per_km=pace,
+                    avg_pace_s_per_km=pace, **coverage,
                     excluded={'distance': count - len(meters), 'duration': count - len(seconds)})
 
     months = [dict(month=m, **summarize([a for a in rows

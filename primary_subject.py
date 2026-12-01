@@ -12,6 +12,8 @@ fall back. Missing initial observations remain unknown; loss after lock is final
 """
 from __future__ import annotations
 
+import os
+
 import cv2
 import numpy as np
 
@@ -28,6 +30,22 @@ MAX_SCALE_RATIO = 1.20
 MAX_TORSO_DISPLACEMENT = .10  # previous bbox height, corresponding joint labels
 MAX_APPEARANCE_CHANGE = .18  # normalized torso-patch mean absolute change
 MAX_SCENE_CHANGE = .30  # normalized thumbnail mean absolute change
+
+# Opt-in selection policy. Default 'conservative' is byte-identical to the
+# original gate. 'persistent' adds a locked-state dominant-match rescue for a
+# clearly-largest track-consistent subject (e.g. overlapping duplicate detections
+# of the primary runner). It is an UNVALIDATED heuristic, flag-gated, and never
+# relaxes the initial dominance gate, never switches to a far newcomer, and still
+# fails closed on equal-size ambiguity. Not a default until real-ground-truth
+# calibration supports it.
+PERSISTENT_AREA_RATIO = 1.25  # locked-state rescue: largest match area advantage
+PRIMARY_GATE_ENV = 'POSERUN_PRIMARY_GATE'
+PRIMARY_GATE_POLICIES = ('conservative', 'persistent')
+
+
+def primary_subject_policy():
+    value = os.environ.get(PRIMARY_GATE_ENV, 'conservative').strip().lower()
+    return value if value in PRIMARY_GATE_POLICIES else 'conservative'
 
 
 def array(value):
@@ -49,7 +67,8 @@ def overlap(a, b):
 
 
 class PrimarySubjectSelector:
-    def __init__(self):
+    def __init__(self, policy=None):
+        self.policy = policy if policy in PRIMARY_GATE_POLICIES else primary_subject_policy()
         self.state = 'waiting'
         self.reason = 'no_pose'
         self.status = 'no_pose'
@@ -71,6 +90,7 @@ class PrimarySubjectSelector:
 
     def metadata(self):
         return {'mode': 'automatic_primary_runner',
+                'selection_policy': self.policy,
                 'heuristic_unvalidated': True,
                 'initial_frame_index': self.first_locked_frame,
                 'initial_box': list(self.initial_box) if self.initial_box is not None else None,
@@ -200,6 +220,27 @@ class PrimarySubjectSelector:
         return (area(primary['box']) >= DOMINANT_AREA_RATIO*area(other['box'])
                 and primary['height'] >= DOMINANT_HEIGHT_RATIO*other['height'])
 
+    def _persistent_dominant_match(self, matches, candidates, p):
+        """Locked-state rescue: pick the unique largest track-consistent match.
+
+        Only fires when one match is clearly larger in area (>= PERSISTENT_AREA_RATIO)
+        than EVERY other match and is at least as tall. Equal-size or duplicate
+        matches yield no unique dominant -> caller fails closed. Matches already
+        passed motion/scale/appearance continuity, so they are spatially coincident
+        with the established track; this never selects a far newcomer and never
+        merges boxes. Competitors are retained and their joints masked.
+        """
+        best = max(matches, key=lambda i: area(candidates[i]['box']))
+        bc = candidates[best]
+        for i in matches:
+            if i == best:
+                continue
+            oc = candidates[i]
+            if not (area(bc['box']) >= PERSISTENT_AREA_RATIO*area(oc['box'])
+                    and bc['height'] >= oc['height']):
+                return None
+        return best
+
     def _separated(self, a, b):
         iou, fraction = overlap(a['box'], b['box'])
         return (iou <= MAX_COMPETING_IOU and fraction <= MAX_OVERLAP_FRACTION
@@ -293,6 +334,10 @@ class PrimarySubjectSelector:
                     near_outliers.append(i)
             if matches and weak_near_outliers:
                 return self.fail('ambiguous_weak_correspondence')
+            if self.policy == 'persistent' and len(matches) > 1:
+                dominant = self._persistent_dominant_match(matches, candidates, p)
+                if dominant is not None:
+                    matches = [dominant]
             if len(matches) != 1:
                 # Do not merge duplicate boxes or pick an uncertain person. A
                 # uniquely near-corresponding *pose outlier* may be quarantined

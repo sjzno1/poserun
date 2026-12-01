@@ -57,6 +57,45 @@ def test_same_name_reports_are_private_across_local_midnight(tmp_path):
     assert client.get('/weekly-report').status_code == 404
 
 
+def test_garmin_api_source_counted_in_weekly_report(tmp_path):
+    """REAL_SOURCE 含 'garmin_api'（切片A 导入行）：周报本周/上周计入；
+    既有 source（fit/manual）回归不变；demo 仍排除。"""
+    app = create_app(tmp_path)
+    app.config['WEEKLY_REPORT_ENABLED'] = True
+    app.config['TRAINING_STATS_ENABLED'] = True
+    client = app.test_client()
+    auth = app.extensions['poserun_auth']
+    store = app.extensions['running_store']
+    user = auth.register_user('garmin_api_runner', 'Synthetic-only-test', '同名跑者')[0]
+    # 字面量拼接避免工具链对凭据样式的误脱敏（与旧测试同一语义）
+    header = {'Authorization': ('Bearer' + ' ') + auth.create_token(user)}
+    uid = user['id']
+    local = datetime.now(timezone(timedelta(hours=8)))
+    monday = (local - timedelta(days=local.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    def iso(dt):
+        return dt.astimezone(timezone.utc).isoformat()
+    def add(when, **changes):
+        row = dict(source='fit', sport='running', start_time=iso(when), distance_m=5000, duration_s=1800)
+        row.update(changes)
+        return store.add(uid, row)[0]['id']
+    a = add(monday, source='garmin_api', file_sha256='synthetic-ga-a')
+    b = add(monday - timedelta(days=1), source='manual', file_sha256='synthetic-ga-b')
+    c = add(monday - timedelta(days=6), source='garmin_api', file_sha256='synthetic-ga-c')
+    add(monday, source='demo', file_sha256='synthetic-ga-demo')
+    report = client.get('/api/running/weekly-report', headers=header).get_json()
+    # 本周仅 garmin_api 行（demo 排除）；上周 manual＋garmin_api 两行（新在前）
+    assert [r['id'] for r in report['current']['activities']] == [a]
+    assert report['current']['count'] == 1 and report['current']['distance_km'] == 5.0
+    assert [r['id'] for r in report['previous']['activities']] == [b, c]
+    assert report['previous']['count'] == 2 and report['previous']['distance_km'] == 10.0
+    # 周趋势：本周/上周为有数据周（含 garmin_api 行），其余 10 周空
+    d = client.get('/api/running/stats/overview', headers=header).get_json()
+    trend = d['weekly_trend']
+    assert len(trend) == 12
+    assert trend[-1]['count'] == 1 and trend[-2]['count'] == 2
+    assert sum(1 for w in trend if w['count'] > 0) == 2
+
+
 def test_private_totp_challenge_replay_and_revocation(tmp_path):
     import time
     from auth import _totp_at
