@@ -158,10 +158,10 @@ def wait_job(client, person, job_id, timeout=60):
 
 def test_schema_v11_jobs_table(tmp_path):
     from running.running_store import RunningStore
-    assert SCHEMA_VERSION == 15
+    assert SCHEMA_VERSION == 18
     store = RunningStore(tmp_path / 'r.db')
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         cols = {r[1] for r in conn.execute('PRAGMA table_info(garmin_import_jobs)')}
         assert {'id', 'user_id', 'status', 'total', 'processed', 'imported',
                 'duplicate', 'skipped', 'failed', 'created_at', 'finished_at',
@@ -181,7 +181,7 @@ def test_schema_v11_rollback_safe(tmp_path):
     store2 = RunningStore(tmp_path / 'r.db')
     assert store2.get_garmin_job(1, job_id) is not None
     with store2.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
 
 
 # ---------- 嵌套 ZIP 遍历（纯 scan，无 app） ----------

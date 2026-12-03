@@ -32,6 +32,7 @@
 <p>澄明训练台 ／ 训练档案</p><h1>训练日志</h1>
 <p>按日期记录训练体会，每天一条；每次更正保留版本（revision）。私密备注仅本人可见，不进入任何列表、分享或导出路径。</p>
 <p role="status" id="journalStatus" aria-live="polite"></p>
+<p class="rm-evidence" id="journalSyncBanner" role="status" aria-live="polite" hidden></p>
 <section class="rm-panel" id="exportPanel" hidden>
 <h2>导出我的活动数据</h2>
 <p class="rm-evidence">仅导出本人未删除活动（按开始时间排序）；CSV 带 UTF-8 BOM，Excel 可直接打开；缺测留空。不含训练日志私密备注。</p>
@@ -67,6 +68,7 @@
 </section>
 <a href="/activities.html" id="journalTrackNav" hidden>活动轨迹</a> · <a href="/gear">跑鞋装备</a> · <a href="/weekly-report">查看周报</a> · <a href="/manual-entry">手工补录</a> · <a href="/">返回总览</a>
 </main>
+<script src="/field-merge.js"></script>
 <script>
 (function () {
   'use strict';
@@ -98,12 +100,43 @@
     doc.body.removeChild(a);
     urlApi.revokeObjectURL(href);
   }
-  if (typeof module !== 'undefined' && module.exports) module.exports = { fmtEntryDate: fmtEntryDate, revisionLabel: revisionLabel, privacyLabel: privacyLabel, exFilename: exFilename, exYearOptions: exYearOptions, exParseFilename: exParseFilename, exDownloadBlob: exDownloadBlob };
+  // ---- C.1 字段级并发合并纯函数（node --test 复用，无 DOM 依赖；旗标关时前端一律不调用）----
+  // C.2 起合并机制本体抽为公共引擎 static/field-merge.js（journal/gear 单一实现源，禁止平行
+  // 复制）。本页只保留 journal 的字段集合与中文标签映射，导出函数名与行为契约一字不改。
+  // FM() 惰性取引擎：node vm 单页载入（无引擎）时不炸，调用时才要求引擎在场。
+  var MERGE_FIELDS = ['entry_date', 'body', 'private_notes'];
+  var MERGE_AUTO_RETRIES = 1;   // 与引擎 AUTO_RETRIES 同口径（journal 回归 pin 不变）
+  var MERGE_FIELD_NAMES = {entry_date: '日期', body: '训练记录', private_notes: '私密备注'};
+  function FM() {
+    var scope = (typeof globalThis !== 'undefined' ? globalThis : null);
+    return scope && scope.PosFieldMerge;
+  }
+  function maxStamp(stamps) { return FM().maxStamp(MERGE_FIELDS, stamps); }
+  function loadStamp(row) { return FM().loadStamp(row); }
+  function mergeJournalFields(base, local, server) {
+    // 规则详见引擎：未改取服务器；单端改动保留该端；两端都改按编辑时间取较新、平手取服务器；
+    // 服务器墓碑 → 不合并、不复活、交人工。
+    return FM().mergeFields(MERGE_FIELDS, base, local, server);
+  }
+  function submitWithFieldMerge(send, base, local, maxRetries) {
+    // send(payload) → Promise<{ok, status, conflict?}>；只在 409 且带 conflict 时合并重试，
+    // 最多 maxRetries（默认 1）次；再冲突/被删 → needsHuman。
+    return FM().submitWithMerge(MERGE_FIELDS, send, base, local, maxRetries);
+  }
+  function syncBannerText(online, pending) { return FM().syncBannerText(online, pending); }
+  function mergeReportText(merge) { return FM().mergeReportText(merge, MERGE_FIELD_NAMES); }
+  if (typeof module !== 'undefined' && module.exports) module.exports = { fmtEntryDate: fmtEntryDate, revisionLabel: revisionLabel, privacyLabel: privacyLabel, exFilename: exFilename, exYearOptions: exYearOptions, exParseFilename: exParseFilename, exDownloadBlob: exDownloadBlob, MERGE_FIELDS: MERGE_FIELDS, MERGE_AUTO_RETRIES: MERGE_AUTO_RETRIES, mergeJournalFields: mergeJournalFields, submitWithFieldMerge: submitWithFieldMerge, syncBannerText: syncBannerText, mergeReportText: mergeReportText, loadStamp: loadStamp, maxStamp: maxStamp };
   if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
   var $ = function (id) { return document.getElementById(id); };
   if (!$('journalForm')) return;
   var EVIDENCE = '跑者自填 · 未核验';
   var editingId = null;
+  // C.1 字段级并发合并状态（仅旗标开时启用；关时下列变量不被读取，旧路径一字不动）
+  var mergeEnabled = false;
+  var editingRevision = null;   // 已加载的服务器版本号
+  var editingBase = null;       // 载入时快照 {fields, revision, stamp}
+  var localEditedAt = {};       // 本端各字段最后一次编辑时间（内存，绝不落盘/不落 localStorage）
+  var pendingUnsynced = false;  // 上一次保存未落库（网络失败/冲突未解）
   function status(text) { var el = $('journalStatus'); if (el) el.textContent = text || ''; }
   function api(path, options) {
     options = options || {};
@@ -149,7 +182,7 @@
       actions.append(
         button('编辑', function () { startEdit(j.id); }),
         button('更正历史', function () { showRevisions(j.id); }),
-        button('删除', function () { deleteEntry(j.id); }, true));
+        button('删除', function () { deleteEntry(j.id, j.revision); }, true));
       li.append(head, body, actions);
       list.append(li);
     });
@@ -165,10 +198,18 @@
     return api('/journal/' + jid).then(function (data) {
       var j = data.journal;
       editingId = jid;
+      if (mergeEnabled) {
+        editingRevision = j.revision;
+        editingBase = {fields: {entry_date: j.entry_date, body: j.body,
+                                private_notes: j.private_notes === undefined ? null : j.private_notes},
+                       revision: j.revision, stamp: loadStamp(j)};
+        localEditedAt = {};
+      }
       $('journalDate').value = j.entry_date;
       $('journalBody').value = j.body;
       $('journalPrivate').value = j.private_notes || '';
-      $('journalFormTitle').textContent = '编辑日志 #' + jid + '（' + fmtEntryDate(j.entry_date) + '）';
+      $('journalFormTitle').textContent = '编辑日志 #' + jid + '（' + fmtEntryDate(j.entry_date) + '）' +
+        (mergeEnabled ? ' · 已载入 ' + revisionLabel(j.revision) : '');
       $('journalSubmit').textContent = '保存更改（保留旧版本）';
       $('journalCancel').hidden = false;
       $('journalDate').focus();
@@ -177,16 +218,38 @@
   }
   function resetForm() {
     editingId = null;
+    editingRevision = null;
+    editingBase = null;
+    localEditedAt = {};
     $('journalForm').reset();
     $('journalFormTitle').textContent = '写一条日志';
     $('journalSubmit').textContent = '保存';
     $('journalCancel').hidden = true;
   }
-  function deleteEntry(jid) {
+  function deleteEntry(jid, revision) {
     if (!confirm('删除这条日志？软删除：更正历史仍保留，可审计。')) return;
-    return api('/journal/' + jid, { method: 'DELETE' })
-      .then(function () { status('已删除。'); return loadList(); })
-      .catch(function (e) { status(e.message); });
+    if (!mergeEnabled) {
+      return api('/journal/' + jid, { method: 'DELETE' })
+        .then(function () { status('已删除。'); return loadList(); })
+        .catch(function (e) { status(e.message); });
+    }
+    // 旗标开：删除带基线版本；冲突一律转人工（破坏性操作不自动合并、不自动重试）
+    var query = (revision === null || revision === undefined) ? '' : '?base_revision=' + encodeURIComponent(revision);
+    return journalRaw(jid + query, { method: 'DELETE' }).then(function (result) {
+      if (result.ok) { status('已删除（软删除，更正历史仍可审计）。'); return loadList(); }
+      if (result.status === 409) {
+        setBanner('该日志在别处已被更新（服务器现为 ' + revisionLabel((result.conflict || {}).revision || 0) +
+          '），删除未执行——删除保持删除的口径需先人工核对。列表已刷新为服务器最新版本。');
+        status('删除未生效：版本冲突，需人工确认。');
+        return loadList();
+      }
+      status((result.data && result.data.error) || '删除失败，请稍后重试。');
+      return null;
+    }).catch(function (e) {
+      pendingUnsynced = true;
+      setBanner(syncBannerText(false, true));
+      status(e.message || '网络不可用，删除未执行。');
+    });
   }
   function showRevisions(jid) {
     return api('/journal/' + jid + '/revisions').then(function (data) {
@@ -210,6 +273,99 @@
       $('revisionPanel').scrollIntoView();
     }).catch(function (e) { status(e.message); });
   }
+  // ---- C.1 字段级并发合并的前端流程（旗标关时永不进入；旧 submit 路径原样保留）----
+  function setBanner(text) {
+    var el = $('journalSyncBanner');
+    if (!el) return;
+    el.textContent = text || '';
+    el.hidden = !text;
+  }
+  function updateSyncBanner() {
+    if (!mergeEnabled) return;
+    setBanner(syncBannerText(typeof navigator === 'undefined' || navigator.onLine !== false, pendingUnsynced));
+  }
+  function enableFieldMerge() {
+    if (mergeEnabled) return;
+    mergeEnabled = true;
+    var pairs = [['journalDate', 'entry_date'], ['journalBody', 'body'], ['journalPrivate', 'private_notes']];
+    pairs.forEach(function (pair) {
+      var el = $(pair[0]);
+      if (!el) return;
+      el.addEventListener('input', function () { localEditedAt[pair[1]] = new Date().toISOString(); });
+    });
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('online', updateSyncBanner);
+      window.addEventListener('offline', updateSyncBanner);
+    }
+    updateSyncBanner();
+  }
+  function journalRaw(jid, options) {
+    // 与 api() 同款鉴权头；差别：409 不抛错，回传 {ok, status, conflict, data} 供字段级合并。
+    var headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+    var token = localStorage.getItem('poserun_token');
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    options = options || {};
+    options.headers = headers;
+    return fetch('/api/running/journal/' + jid, options).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (resp.status === 401) { location.href = '/'; throw new Error('请先登录'); }
+        return { ok: resp.ok, status: resp.status, data: data,
+                 conflict: resp.status === 409 ? data.conflict : null };
+      });
+    });
+  }
+  function refreshEditingBase() {
+    if (editingId === null) return null;
+    return api('/journal/' + editingId).then(function (data) {
+      var j = data.journal;
+      editingRevision = j.revision;
+      editingBase = {fields: {entry_date: j.entry_date, body: j.body,
+                              private_notes: j.private_notes === undefined ? null : j.private_notes},
+                     revision: j.revision, stamp: loadStamp(j)};
+      $('journalFormTitle').textContent = '编辑日志 #' + editingId + '（' + fmtEntryDate(j.entry_date) +
+        '） · 已载入 ' + revisionLabel(j.revision) + '（服务器已更新，请核对后再保存）';
+    }).catch(function () { /* 拉取失败不覆盖表单，人工重试仍可 */ });
+  }
+  function saveWithFieldMerge(payload) {
+    var local = {fields: {entry_date: payload.entry_date, body: payload.body,
+                          private_notes: payload.private_notes === undefined ? null : payload.private_notes},
+                 editedAt: localEditedAt};
+    var target = editingId;
+    function send(body) { return journalRaw(target, { method: 'PATCH', body: JSON.stringify(body) }); }
+    return submitWithFieldMerge(send, editingBase, local).then(function (result) {
+      if (result.ok) {
+        pendingUnsynced = false;
+        updateSyncBanner();
+        var report = mergeReportText(result.merge);
+        status('已保存更改，旧版本已保留。' +
+          (result.retried ? '（检测到并发编辑，字段级合并后自动重试 ' + result.retried + ' 次）' : '') +
+          (report ? ' ' + report : ''));
+        resetForm();
+        return loadList();
+      }
+      if (result.status === 409) {
+        if (result.needsHuman === 'deleted') {
+          setBanner('该日志已在别处被删除（删除保持删除，不自动复活）。你的编辑仍保留在表单中，未被丢弃；如需保留请改为新建一条。');
+          status('保存未生效：条目已被删除。');
+        } else {
+          setBanner('字段级合并后仍冲突（自动重试仅 ' + MERGE_AUTO_RETRIES + ' 次）。已重新载入服务器版本，请核对后再手动保存；你的编辑保留在表单中，未被丢弃。');
+          status('保存未生效：版本冲突，需人工确认。');
+          return refreshEditingBase();
+        }
+        return null;
+      }
+      pendingUnsynced = true;
+      updateSyncBanner();
+      status((result.data && result.data.error) || '保存失败，请稍后重试。');
+      return null;
+    }).catch(function (err) {
+      // 网络不可用（含离线）：表单不重置、编辑不丢弃，明示未同步
+      pendingUnsynced = true;
+      setBanner(syncBannerText(false, true) || (err && err.message) || '网络不可用，编辑已保留在表单中。');
+      status(err && err.message ? err.message : '网络不可用，编辑已保留在表单中。');
+      return null;
+    });
+  }
   $('journalForm').addEventListener('submit', function (e) {
     e.preventDefault();
     var date = $('journalDate').value;
@@ -220,6 +376,11 @@
     if (priv) payload.private_notes = priv;
     var submit = $('journalSubmit');
     submit.disabled = true;
+    if (editingId && mergeEnabled) {
+      // C.1：带已载入 revision 的乐观锁提交；409 → 字段级合并 → 自动重试一次 → 再冲突转人工
+      saveWithFieldMerge(payload).then(function () { submit.disabled = false; });
+      return;
+    }
     var request = editingId
       ? api('/journal/' + editingId, { method: 'PATCH', body: JSON.stringify(payload) })
       : api('/journal', { method: 'POST', body: JSON.stringify(payload) });
@@ -283,6 +444,8 @@
           var n = $('journalTrackNav'); if (n) n.hidden = !d.track_map_enabled;
           var panel = $('exportPanel');
           if (panel) { panel.hidden = !d.export_enabled; if (d.export_enabled) initExportYears(); }
+          // C.1 字段级并发合并：旗标开才启用乐观锁/合并重试/同步横幅（关＝页面行为与旧版一致）
+          if (d.journal_field_merge_enabled === true) enableFieldMerge();
         }
       })
       .catch(function () {});

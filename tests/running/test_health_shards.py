@@ -124,14 +124,14 @@ def test_date_range_inclusive_and_bounded():
         date_range('2026-11-20', MAX_FETCH_DAYS + 1)
 
 
-# ---------- schema v15 ----------
+# ---------- schema（health_shards 于 v15 引入；现 SCHEMA_VERSION=16）----------
 
 def test_schema_v15_health_shards_table():
-    assert SCHEMA_VERSION == 15
+    assert SCHEMA_VERSION == 18
     d = tempfile.mkdtemp()
     s = RunningStore(d + '/r.db')
     with s.conn() as c:
-        assert c.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert c.execute('PRAGMA user_version').fetchone()[0] == 18
         cols = {r[1] for r in c.execute('PRAGMA table_info(health_shards)')}
         assert cols == {'user_id', 'garmin_date', 'metric', 'value_json', 'imported_at'}
         # UNIQUE(user_id, garmin_date, metric)
@@ -157,7 +157,7 @@ def test_v14_to_v15_additive_migration_preserves_data():
     conn.close()
     s = RunningStore(p)
     with s.conn() as c:
-        assert c.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert c.execute('PRAGMA user_version').fetchone()[0] == 18
         assert c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='health_shards'").fetchone()
         assert c.execute('SELECT COUNT(*) FROM activities').fetchone()[0] == 1
     assert (d + '/old.db.bak-v14').replace(d, d) and __import__('os').path.exists(p + '.bak-v14')

@@ -33,14 +33,144 @@ function rmActivityList(id, rows, trackEnabled, facetEnabled, zonesEnabled) {
 }
 async function rmDetail(){
   if(!/^#[0-9]+$/.test(location.hash))return;
-  const {activity:a}=await rmAPI('/activities/'+location.hash.slice(1));
+  const d=await rmAPI('/activities/'+location.hash.slice(1));
+  const a=d.activity;
   const fields=document.getElementById('activityFields'); if(!fields)return;
   fields.replaceChildren();
   for(const [label,value] of [['开始时间（UTC）',a.start_time],['运动',rmSport(a)],['距离（m）',a.distance_m],['时长（s）',a.duration_s],['平均心率（bpm）',a.avg_hr],['来源',rmSource(a.source)],['文件 SHA-256',a.file_sha256]]){
     const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value??'未知';dd.style.overflowWrap='anywhere';fields.append(dt,dd);
   }
+  rmRenderLaps(d);
   document.getElementById('activityDetail').hidden=false;
   rmWireShareCard(a);
+}
+// r22 逐圈表：仅在详情 API 开态广告 laps_enabled 时渲染（关态响应无该键 → 一个节点都不建，
+// 页面 DOM 与基线逐字相同）。圈值一律取库里的设备记录原样：缺测显示「—」，绝不插算/反推；
+// 配速＝duration_s/(distance_m/1000) 现算，距离或缺时长即「—」。全 textContent，无 innerHTML。
+const RM_LAP_COLUMNS=[['圈序号',''],['开始时间（UTC）',''],['距离（m）','num'],['时长（s）','num'],['配速','num'],['平均心率（bpm）','num']];
+function rmLapText(value){return value==null?'—':String(value);}
+function rmLapPaceText(lap){
+  if(!lap||lap.distance_m==null||lap.duration_s==null||!(lap.distance_m>0))return '—';
+  return rmFmtPace(lap.duration_s/(lap.distance_m/1000));
+}
+// r27 逐圈「无位移圈」治理：LAP_HYGIENE_ENABLED 门控，默认关＝零 DOM 变化。
+// 开态：连续 stationary 圈折成一行 <details>（全 textContent，禁止 HTML 字符串插入）；
+// short 圈保留原行，配速单元格追加「可疑」；caption 追加折叠计数（取 API 的 lap_hygiene）。
+function rmLapHygieneClass(lap, th){
+  if(!th)return null;
+  var d=lap.distance_m;
+  if(d==null||d<th.stationary_max_m)return 'stationary';
+  if(d<th.short_max_m)return 'short';
+  return 'normal';
+}
+function rmLapPaceTextHygiene(lap, th){
+  var base=rmLapPaceText(lap);
+  if(base==='—')return '—';
+  var cls=rmLapHygieneClass(lap, th);
+  return cls==='short'?base+'（可疑）':base;
+}
+function rmLapsPanelDom(laps, lapHygiene){
+  var rows=Array.isArray(laps)?laps:[];
+  var section=document.createElement('section');section.id='activityLaps';section.className='rm-laps';
+  var title=document.createElement('h3');title.textContent='逐圈（Lap）';section.append(title);
+  if(!rows.length){
+    var note=document.createElement('p');note.className='rm-note';note.id='activityLapsEmpty';
+    note.textContent='暂无逐圈记录：该文件未包含 Lap 消息，或活动在开关开启前导入——重新导入后即可看到圈表。';
+    section.append(note);return section;
+  }
+  var th=lapHygiene?lapHygiene.thresholds:null;
+  var table=document.createElement('table');table.className='rm-laps-table';
+  var caption=document.createElement('caption');
+  var capText=rows.length+' 圈 · 设备 Lap 记录原样 · 未核验 · 不评分';
+  if(lapHygiene&&lapHygiene.counts&&lapHygiene.counts.stationary>0){
+    capText+=' · 折叠 '+lapHygiene.counts.stationary+' 段无位移';
+  }
+  caption.textContent=capText;table.append(caption);
+  var head=document.createElement('thead');var hrow=document.createElement('tr');
+  for(var ci=0;ci<RM_LAP_COLUMNS.length;ci++){
+    var c=RM_LAP_COLUMNS[ci];
+    var th2=document.createElement('th');th2.textContent=c[0];if(c[1])th2.className=c[1];hrow.append(th2);
+  }
+  head.append(hrow);table.append(head);
+  var body=document.createElement('tbody');
+  // r27：开态时把连续 stationary 圈折成一行 <details>
+  var i=0;
+  while(i<rows.length){
+    var lap=rows[i];
+    var cls=th?rmLapHygieneClass(lap,th):null;
+    if(cls==='stationary'){
+      // 收集连续 stationary 段
+      var runStart=i;
+      while(i<rows.length){
+        var c2=rmLapHygieneClass(rows[i],th);
+        if(c2!=='stationary')break;
+        i++;
+      }
+      var runEnd=i; // exclusive
+      var runCount=runEnd-runStart;
+      var runDur=0;
+      for(var j=runStart;j<runEnd;j++){
+        if(rows[j].duration_s!=null)runDur+=rows[j].duration_s;
+      }
+      var min=Math.floor(runDur/60);
+      var sec=Math.round(runDur%60);
+      var det=document.createElement('details');
+      det.className='rm-lap-fold';
+      var sum=document.createElement('summary');
+      sum.textContent=runCount+' 段无位移 · 合计 '+min+' 分 '+sec+' 秒 · 设备 Lap 记录原样 · 未核验';
+      det.append(sum);
+      // 展开后显示原行
+      var innerTable=document.createElement('table');innerTable.className='rm-laps-table rm-lap-fold-inner';
+      var innerBody=document.createElement('tbody');
+      for(var k=runStart;k<runEnd;k++){
+        var ol=rows[k];
+        var otr=document.createElement('tr');
+        for(var cellIdx=0;cellIdx<6;cellIdx++){
+          var cellVal;
+          if(cellIdx===0)cellVal=String(ol.lap_index);
+          else if(cellIdx===1)cellVal=rmLapText(ol.start_time);
+          else if(cellIdx===2)cellVal=rmLapText(ol.distance_m);
+          else if(cellIdx===3)cellVal=rmLapText(ol.duration_s);
+          else if(cellIdx===4)cellVal=rmLapPaceText(ol);
+          else cellVal=rmLapText(ol.avg_hr);
+          var otd=document.createElement('td');otd.textContent=cellVal;otr.append(otd);
+        }
+        innerBody.append(otr);
+      }
+      innerTable.append(innerBody);det.append(innerTable);
+      body.append(det);
+    } else {
+      // normal 或 short：保留原行
+      var tr=document.createElement('tr');
+      if(cls==='short')tr.className='rm-lap-short';
+      for(var cellIdx2=0;cellIdx2<6;cellIdx2++){
+        var cellVal2;
+        if(cellIdx2===0)cellVal2=String(lap.lap_index);
+        else if(cellIdx2===1)cellVal2=rmLapText(lap.start_time);
+        else if(cellIdx2===2)cellVal2=rmLapText(lap.distance_m);
+        else if(cellIdx2===3)cellVal2=rmLapText(lap.duration_s);
+        else if(cellIdx2===4)cellVal2=th?rmLapPaceTextHygiene(lap,th):rmLapPaceText(lap);
+        else cellVal2=rmLapText(lap.avg_hr);
+        var td=document.createElement('td');td.textContent=cellVal2;tr.append(td);
+      }
+      body.append(tr);
+      i++;
+    }
+  }
+  table.append(body);section.append(table);
+  var note2=document.createElement('p');note2.className='rm-note';
+  note2.textContent='缺失单元格显示「—」＝该圈源文件无此字段（不按轨迹反推、不插算）；配速＝时长÷距离现算。';
+  section.append(note2);
+  return section;
+}
+function rmRenderLaps(detail){
+  const host=document.getElementById('activityDetail');if(!host)return null;
+  const stale=document.getElementById('activityLaps');if(stale)stale.remove();
+  if(!detail||detail.laps_enabled!==true)return null;   // 关态：零 DOM 变化
+  const panel=rmLapsPanelDom(detail.laps, detail.lap_hygiene||null);
+  const evidence=host.querySelector?host.querySelector('.rm-evidence'):null;
+  if(evidence)host.insertBefore(panel,evidence);else host.append(panel);
+  return panel;
 }
 async function rmDashboard(){
   const d=await rmAPI('/dashboard?timezone='+encodeURIComponent(rmZone()));
@@ -131,6 +261,85 @@ const rmAutoStateText = a => {
   parts.push('今日预算 '+a.budget_used+'/'+a.budget_limit);
   return parts.join(' · ');
 };
+/* r23 历史圈数补采（佳明连接页）：仅当 /garmin 状态响应带 lap_backfill 键（＝旗标开）才建节点；
+   关态一个节点都不建（页面 DOM 与基线同构）。按钮 → POST /api/running/garmin/lap-backfill，
+   进度回报逐格取服务端统计（前端不计算、不推断、不评分）；全部 textContent，零 innerHTML。 */
+const RM_LAP_BACKFILL_PANEL='garminLapBackfill';
+const RM_LAP_BACKFILL_PENDING='garminLapBackfillPending';
+const RM_LAP_BACKFILL_RUN='garminLapBackfillRun';
+const RM_LAP_BACKFILL_STATUS='garminLapBackfillStatus';
+function rmInt(v){return (typeof v==='number'&&isFinite(v))?v:null;}
+function rmLapBackfillPendingText(info){
+  const n=rmInt(info&&info.pending);
+  if(n===null)return '待补活动数未知。';
+  if(!n)return '当前没有缺圈的历史活动（重跑安全）。';
+  const parts=[`检测到 ${n} 条历史活动没有逐圈数据。`];
+  const dft=rmInt(info.limit_default),max=rmInt(info.limit_max);
+  if(dft!==null&&max!==null){
+    // r24：历史大批量（待补＞每批上限）下说清多批节奏——两批之间有共享冷却（后端 300s）。
+    parts.push(`每批默认 ${dft} 条（可调上限 ${max}），可多次点击续跑`
+      +(n>dft?'（两批之间约 5 分钟冷却，稍后重跑安全）':'')+'。');
+  }
+  return parts.join('');
+}
+function rmLapBackfillText(d){
+  if(!d||typeof d!=='object')return '补采未完成；状态未知。';
+  const scanned=rmInt(d.scanned),done=rmInt(d.backfilled),rest=rmInt(d.remaining);
+  if(scanned===null||done===null||rest===null)return '补采未完成；状态未知。';
+  const skipped=rmInt(d.skipped),failed=rmInt(d.failed);
+  const parts=[`本批扫描 ${scanned} 条`,`补上圈数 ${done} 条`];
+  if(skipped!==null)parts.push(`跳过 ${skipped} 条`);
+  if(failed)parts.push(`失败 ${failed} 条`);
+  parts.push(`仍缺 ${rest} 条`);
+  if(d.budget_hit)parts.push('今日佳明调用预算已用尽，稍后重跑安全');
+  else if(d.connection_expired)parts.push('佳明连接已失效，请更新 key 后再继续');
+  else if(!rest)parts.push('历史圈数已补齐');
+  else if(scanned)parts.push('可再次点击补下一批');
+  const line=parts.join(' · ');
+  return (typeof d.notice==='string'&&d.notice)?`${line} ${d.notice}`:line;
+}
+function rmLapBackfillPanelDom(info){
+  const section=document.createElement('section');
+  section.className='rm-panel';section.id=RM_LAP_BACKFILL_PANEL;
+  const h=document.createElement('h2');h.textContent='补齐历史圈数';
+  const pending=document.createElement('p');pending.id=RM_LAP_BACKFILL_PENDING;
+  pending.textContent=rmLapBackfillPendingText(info);
+  const button=document.createElement('button');button.id=RM_LAP_BACKFILL_RUN;
+  button.type='button';button.textContent='补齐历史圈数';
+  const statusEl=document.createElement('p');statusEl.id=RM_LAP_BACKFILL_STATUS;
+  statusEl.setAttribute('role','status');statusEl.textContent='尚未运行补采。';
+  const evidence=document.createElement('p');evidence.className='rm-evidence';
+  evidence.textContent='补采按佳明活动 ID 重新下载原始 FIT，只补缺失圈、不覆盖已有记录；'
+    +'与手动/自动同步共用每日 100 次调用预算与冷却，预算用尽即干净停止（稍后重跑安全）。'
+    +'圈数据来自设备 Lap 记录，缺测字段不插算；未经独立核验、不评分。';
+  section.append(h,pending,button,statusEl,evidence);
+  return section;
+}
+/* r23 补采面板挂载（佳明连接页唯一入口）：状态带 lap_backfill（旗标开）才建节点；
+   已建则只同步待补数文案（幂等，不叠加）；旗标运行中关掉 → 移除节点（关态页面零补采节点）。
+   全程 createElement/textContent，不注入内联 HTML。返回面板节点（供测试断言）。 */
+function rmLapBackfillMount(s,refresh,run){
+  const anchor=document.getElementById('runningStatus');
+  const panel=document.getElementById(RM_LAP_BACKFILL_PANEL);
+  const info=s?s.lap_backfill:null;
+  if(!info){if(panel)panel.remove();return null;}
+  if(panel){
+    const pending=document.getElementById(RM_LAP_BACKFILL_PENDING);
+    if(pending)pending.textContent=rmLapBackfillPendingText(info);
+    return panel;
+  }
+  if(!anchor||!anchor.parentNode)return null;
+  const created=rmLapBackfillPanelDom(info);
+  anchor.parentNode.insertBefore(created,anchor);
+  const button=document.getElementById(RM_LAP_BACKFILL_RUN);
+  if(button)button.onclick=async e=>{
+    e.target.disabled=true;
+    try{rmText(RM_LAP_BACKFILL_STATUS,rmLapBackfillText(await run()));}
+    catch(err){rmText(RM_LAP_BACKFILL_STATUS,err.message);}
+    finally{e.target.disabled=false;if(refresh)await refresh();}
+  };
+  return created;
+}
 async function rmGarmin(){
   const key=document.getElementById('garminKey');
   const expiry=document.getElementById('garminExpiry');
@@ -155,6 +364,8 @@ async function rmGarmin(){
       if(legacyNote) legacyNote.hidden=false;
       if(rmAutoTimer){clearInterval(rmAutoTimer);rmAutoTimer=null;}
     }
+    rmLapBackfillMount(s,status,()=>rmAPI('/garmin/lap-backfill',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({})}));
   }
   const autoSave=document.getElementById('garminAutoSave');
   if(autoSave) autoSave.onclick=async e=>{
@@ -1159,4 +1370,4 @@ async function rmNutrition(){
 }
 
 // Data loads only after common.js has verified the current session.
-if(typeof module!=='undefined'&&module.exports){module.exports={rmActivityList,rmDetail,rmWeekly,weeklyDistanceText,weeklyMetricsRows,weeklyPaceText,weeklyActivityDistance,weeklyChartBars,weeklyChartCaption,weeklyChartSvg,weeklyChartDom,weeklyPanelDom,rmPlanPanel,planDayText,planStatusText,planVolumeLine,planDiffLines,planWeekRows,PLAN_DAY_LABELS,PLAN_DAY_NAMES,garminJobLine,garminJobDoneText,garminFailureLines,GARMIN_JOB_STATUS_TEXT,rmGarminZipFlag,rmStartGarminZipPoll,rmStopGarminZipPoll,rmVideoLibrary,rmModuleUnavailable,videoCatalogDom,videoPlayerDom,videoCatalogItems,videoAngleLabel,videoStatusText,videoCategoryPath,videoItemText,videoLicenseLine,videoRateLabel,VIDEO_ANGLE_LABELS,VIDEO_RATES,rmNutrition,nutritionPanelDom,nutritionCardDom,nutritionOptionDom,nutritionPrefDom,nutritionTimingLabel,nutritionDietLabel,nutritionClimateLabel,nutritionAllergenText,nutritionRefLine,SHARE_CARD_NOTICE,shareCardSourceLabel,shareCardFilename,shareCardAltText,shareCardEntryDom,shareCardPreviewDom,rmWireShareCard};}
+if(typeof module!=='undefined'&&module.exports){module.exports={rmActivityList,rmDetail,rmLapText,rmLapPaceText,rmLapHygieneClass,rmLapPaceTextHygiene,rmLapsPanelDom,rmRenderLaps,RM_LAP_COLUMNS,rmLapBackfillPendingText,rmLapBackfillText,rmLapBackfillPanelDom,rmLapBackfillMount,RM_LAP_BACKFILL_PANEL,RM_LAP_BACKFILL_PENDING,RM_LAP_BACKFILL_RUN,RM_LAP_BACKFILL_STATUS,rmWeekly,weeklyDistanceText,weeklyMetricsRows,weeklyPaceText,weeklyActivityDistance,weeklyChartBars,weeklyChartCaption,weeklyChartSvg,weeklyChartDom,weeklyPanelDom,rmPlanPanel,planDayText,planStatusText,planVolumeLine,planDiffLines,planWeekRows,PLAN_DAY_LABELS,PLAN_DAY_NAMES,garminJobLine,garminJobDoneText,garminFailureLines,GARMIN_JOB_STATUS_TEXT,rmGarminZipFlag,rmStartGarminZipPoll,rmStopGarminZipPoll,rmVideoLibrary,rmModuleUnavailable,videoCatalogDom,videoPlayerDom,videoCatalogItems,videoAngleLabel,videoStatusText,videoCategoryPath,videoItemText,videoLicenseLine,videoRateLabel,VIDEO_ANGLE_LABELS,VIDEO_RATES,rmNutrition,nutritionPanelDom,nutritionCardDom,nutritionOptionDom,nutritionPrefDom,nutritionTimingLabel,nutritionDietLabel,nutritionClimateLabel,nutritionAllergenText,nutritionRefLine,SHARE_CARD_NOTICE,shareCardSourceLabel,shareCardFilename,shareCardAltText,shareCardEntryDom,shareCardPreviewDom,rmWireShareCard};}

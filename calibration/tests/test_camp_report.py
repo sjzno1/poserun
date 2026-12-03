@@ -3,7 +3,6 @@
 运行：python3 -m unittest discover -s calibration/tests -p test_camp_report.py -v
 """
 from __future__ import annotations
-import tempfile
 
 import copy
 import re
@@ -24,7 +23,7 @@ from measurement_report import build_payload
 
 
 HEADERS = ('环节', '分项', '评判结果', '改进建议')
-SCRATCH = Path(tempfile.gettempdir())
+SCRATCH = Path.home() / '.poserun-scratch'
 
 
 def compact(text):

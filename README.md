@@ -2,7 +2,7 @@
 
 PoseRun 是一个自托管的跑步姿态（跑姿）视频分析系统：上传跑步视频，基于 **YOLO11n-Pose 关键点检测 + LSTM 时序平滑** 提取二维人体关键点，计算膝盖角、小腿角、跨步、对称性、身体前倾等几何指标，并生成**证据安全**的分析报告（PDF/DOCX）与关键帧标注。
 
-当前版本：**v2.22.0**（见 `release_info.py`）。
+当前版本：**v2.27.1**（见 `release_info.py`）。
 
 > ⚠️ **默认凭据警示**：全新安装首次启动会种子管理员账号 **`admin / admin123`**。
 > 这是公开的默认值，**登录后请立即修改密码**（界面右上角用户菜单 → 修改密码），
@@ -25,7 +25,7 @@ PoseRun 是一个自托管的跑步姿态（跑姿）视频分析系统：上传
 
 ```bash
 # 构建（镜像内自动下载 YOLO11n-Pose 权重，约6MB）
-docker build -t poserun:2.22.0 .
+docker build -t poserun:2.27.1 .
 
 # 运行（首次启动种子 admin/admin123，登录后立即改密）
 docker run -d --name poserun \
@@ -35,7 +35,7 @@ docker run -d --name poserun \
   -v poserun-reports:/app/reports \
   -e ADMIN_PASSWORD='换一个强密码' \
   -e AUTH_SECRET="$(python3 -c 'import secrets;print(secrets.token_hex(32))')" \
-  poserun:2.22.0
+  poserun:2.27.1
 ```
 
 浏览器访问 `http://localhost:8080`。摄像头实时页面需要 HTTPS：可在容器内放置
@@ -76,6 +76,8 @@ python app.py
 | `POSERUN_BACKUP_DIR` | `<data>/.backups` | 自动备份目录 |
 | `AUTH_DB_PATH` | `<data>/auth.db` | 账号库 SQLite 路径 |
 | `MAX_CONTENT_LENGTH` | `52428800`（50MB） | 上传体积上限（字节） |
+| `LAP_HYGIENE_ENABLED` | `0` | 逐圈「无位移圈」治理：开＝活动详情多一个 `lap_hygiene` 摘要键（计数/静止段时长与距离），前端折叠连续无位移圈并给可疑配速加标注；关＝响应与旧版逐字节一致。阈值 `LAP_HYGIENE_MIN_DISTANCE_M` 默认 20m、`LAP_HYGIENE_SUSPECT_DISTANCE_M` 默认 200m |
+| `PAGE_PREF_OWNER_HINT_ENABLED` | `0` | 页面偏好 cookie 加固：开＝cookie 值改不透明 HMAC 句柄（不可反解用户）、恒定 `Secure`+`HttpOnly`+`SameSite=Strict`、有效期 30 天；关＝不注册钩子、`/api/*` 零 `Set-Cookie` |
 | `HOST` / `PORT` | `0.0.0.0` / `8080` | 监听地址（`python app.py` 入口） |
 
 **密钥说明**：本仓库不包含任何生产密钥。令牌签名密钥默认随机生成并持久化在

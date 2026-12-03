@@ -232,10 +232,10 @@ def test_validate_pref_normalizes_and_rejects():
 # ---------- schema v13：additive 迁移与回滚无损 ----------
 
 def test_schema_v13_nutrition_pref_table(tmp_path):
-    assert SCHEMA_VERSION == 15
+    assert SCHEMA_VERSION == 18
     store = RunningStore(tmp_path / 'running.db')
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         cols = {r[1] for r in conn.execute('PRAGMA table_info(nutrition_pref)')}
     assert {'user_id', 'allergens_exclude', 'diet_pattern', 'climate_hint', 'updated_at'} <= cols
 
@@ -251,7 +251,7 @@ def test_migration_from_v12_preserves_data(tmp_path):
         conn.execute('PRAGMA user_version=12')
     store2 = RunningStore(path)
     with store2.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         assert conn.execute('SELECT COUNT(*) FROM activities').fetchone()[0] == 1
         assert conn.execute("SELECT name FROM sqlite_master WHERE name='nutrition_pref'").fetchone(), '新表幂等补建'
 
@@ -267,7 +267,7 @@ def test_rollback_reset_version_keeps_pref_rows(tmp_path):
     assert store2.nutrition_pref(1)['allergens_exclude'] == ['gluten']
     assert store2.nutrition_pref(1)['diet_pattern'] == 'vegan'
     with store2.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
 
 
 def test_pref_crud_defaults_isolation_upsert(tmp_path):

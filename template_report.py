@@ -167,7 +167,7 @@ def generate_template_report(data: dict, keyframes: list,
 SAMPLE_DATA = {
     'title': '2025 姿势跑法夏训营学员技术分析评测',
     'name': '示例跑者',
-    'coach': '示例教练',
+    'coach': '亚新',
     'score': 71,
     'date': '2025-08-01',
     'rows': [
@@ -211,9 +211,9 @@ SAMPLE_DATA = {
 if __name__ == '__main__':
     import sys
     img_dir = sys.argv[1] if len(sys.argv) > 1 else \
-        'sample_images'
+        '/path/to/sample-images'
     out = sys.argv[2] if len(sys.argv) > 2 else \
-        'sample_report.pdf'
+        '/path/to/2025姿势跑法夏训营学员技术分析评测_示例跑者_示例.pdf'
 
     photo_files = ['p0_img1.png', 'p0_img2.png', 'p0_img3.png', 'p0_img4.png',
                    'p0_img5.png', 'p0_img8.png', 'p0_img9.png']

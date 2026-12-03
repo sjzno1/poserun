@@ -57,9 +57,9 @@ def login(client, auth, username):
 # ---------- schema v8：additive zone_thresholds ----------
 
 def test_schema_v8_additive_zone_thresholds(store):
-    assert SCHEMA_VERSION == 15
+    assert SCHEMA_VERSION == 18
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         cols = {r[1] for r in conn.execute('PRAGMA table_info(zone_thresholds)')}
     assert cols == {'user_id', 'kind', 'version', 'effective_from',
                     'boundaries_json', 'created_at'}
@@ -79,7 +79,7 @@ def test_v7_to_v8_migration_keeps_existing_data(tmp_path):
         conn.execute('PRAGMA user_version = 7')
     again = RunningStore(db)   # v9 代码重开 v7 库：additive 补建，旧数据零丢失
     with again.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         assert conn.execute('SELECT COUNT(*) FROM activities').fetchone()[0] == 1
         assert conn.execute('SELECT COUNT(*) FROM activity_metrics').fetchone()[0] == 1
         assert conn.execute("SELECT name FROM sqlite_master WHERE type='table' "
@@ -95,7 +95,7 @@ def test_v8_rollback_reopen_is_additive_and_idempotent(tmp_path):
         conn.execute('PRAGMA user_version = 7')   # 模拟回滚到 v7 代码
     again = RunningStore(db)
     with again.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         assert conn.execute('SELECT COUNT(*) FROM zone_thresholds').fetchone()[0] == 1
 
 
@@ -425,7 +425,7 @@ def test_device_column_additive_and_migration(tmp_path):
         conn.execute('PRAGMA user_version = 7')
     again = RunningStore(db)
     with again.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         assert conn.execute('SELECT device FROM activities WHERE id=?', (row['id'],)).fetchone()[0] == 'garmin/fr945'
 
 

@@ -332,7 +332,7 @@ def test_no_schema_change_and_stateless_generation(app, tmp_path):
     version = conn.execute('PRAGMA user_version').fetchone()[0]
     tables = sorted(r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'"))
     conn.close()
-    assert version == 15
+    assert version == 18
     assert not any('share' in t for t in tables)
     before = db.read_bytes()
     for _ in range(3):

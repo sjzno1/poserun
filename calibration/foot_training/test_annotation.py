@@ -13,7 +13,7 @@ from annotation import make_record, validate_dataset, validate_record, write_rev
 class AnnotationTests(unittest.TestCase):
     def setUp(self):
         from PIL import Image
-        self.tmp = tempfile.TemporaryDirectory(dir=str(Path(tempfile.gettempdir())))
+        self.tmp = tempfile.TemporaryDirectory(dir=str(Path.home()/'.poserun-scratch'))
         self.addCleanup(self.tmp.cleanup)
         self.image = Path(self.tmp.name)/'image.png'
         Image.new('RGB', (100, 200)).save(self.image)

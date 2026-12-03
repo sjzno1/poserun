@@ -104,11 +104,11 @@ def test_schema_v6_additive_saved_routes(web):
     app, client, register = web
     token, uid = register('schemauser')
     store = app.extensions['running_store']
-    assert running_store.SCHEMA_VERSION == 15
+    assert running_store.SCHEMA_VERSION == 18
     with store.conn() as conn:
         version = conn.execute('PRAGMA user_version').fetchone()[0]
         cols = {r[1] for r in conn.execute('PRAGMA table_info(saved_routes)')}
-    assert version == 15
+    assert version == 18
     assert {'id', 'user_id', 'name', 'source_activity_id', 'points_json',
             'distance_m', 'elevation_gain_m', 'created_at'} <= cols
 
@@ -128,7 +128,7 @@ def test_v5_to_v6_migration_keeps_existing_data(tmp_path):
     # v9 代码重开 v5 库：additive 迁移补建 saved_routes＋activity_metrics＋zone_thresholds＋sync_state 自动同步列，旧数据零丢失
     again = RunningStore(db)
     with again.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         assert conn.execute('SELECT COUNT(*) FROM activities').fetchone()[0] == 1
         assert conn.execute('SELECT COUNT(*) FROM activity_tracks').fetchone()[0] == 1
         assert conn.execute('SELECT COUNT(*) FROM saved_routes').fetchone()[0] == 0
@@ -144,7 +144,7 @@ def test_migration_contains_no_drop():
     src = inspect.getsource(running_store)
     assert re.search(r'DROP\s+(TABLE|INDEX|VIEW|TRIGGER)', src, re.I) is None
     assert 'CREATE TABLE IF NOT EXISTS saved_routes' in running_store.BASE_SCHEMA
-    assert running_store.SCHEMA_VERSION == 15
+    assert running_store.SCHEMA_VERSION == 18
 
 
 # ---------- 收藏合同 ----------

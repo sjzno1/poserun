@@ -33,14 +33,14 @@ CMU足部标注包明确CC BY 4.0，但原图与代码许可必须分别核查�
 
 ```sh
 # 本次复用了本机Python3.9现有cv2/numpy，仅在独立scratch venv添加rtmlib。
-python3 -m venv --system-site-packages "$HOME/.cache/poserun-scratch/foot-prelabel-venv"
-"$HOME/.cache/poserun-scratch/foot-prelabel-venv/bin/python" -m pip install --no-deps rtmlib==0.0.15
+python3 -m venv --system-site-packages "$HOME/.poserun-scratch/foot-prelabel-venv"
+"$HOME/.poserun-scratch/foot-prelabel-venv/bin/python" -m pip install --no-deps rtmlib==0.0.15
 
 # 有大小限制、来源与SHA256记录；CMU官方失效时记录blocked而非假数据。
 python3 calibration/foot_training/download_resources.py
 
 # 使用本地模型和显式人物裁剪图；不联网推理。
-"$HOME/.cache/poserun-scratch/foot-prelabel-venv/bin/python" \
+"$HOME/.poserun-scratch/foot-prelabel-venv/bin/python" \
   calibration/foot_training/prelabel.py \
   --model data/offline-foot-training/rtmpose_s_wholebody/20230831/rtmpose_onnx/rtmpose-s_simcc-ucoco_dw-ucoco_270e-256x192-3fd922c8_20230728/end2end.onnx \
   --images /path/to/authorized-person-crops/*.png \

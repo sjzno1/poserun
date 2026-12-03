@@ -159,6 +159,26 @@ def test_deliver_sends_valid_signature_and_payload(monkeypatch, tmp_path):
     sig = req['headers']['X-Poserun-Signature']
     assert sig.startswith('sha256=')
     assert verify_signature(SECRET, req['body'], sig[len('sha256='):])
+    # r19：GitHub 兼容头——与自定义头等值，GitHub 格式下游可原生验签/路由
+    hub = req['headers']['X-Hub-Signature-256']
+    assert hub == sig
+    assert verify_signature(SECRET, req['body'], hub[len('sha256='):])
+    assert req['headers']['X-GitHub-Event'] == 'activity.completed'
+
+
+def test_post_headers_full_set_poserun_plus_github(monkeypatch, tmp_path):
+    """r19：_post_once 发出的 headers 全集 = 4 原有键 + 2 GitHub 兼容键，交叉等值。"""
+    Fake = patch_conn(monkeypatch)
+    app = make_app(tmp_path)
+    row, created = import_activity(app)
+    assert created
+    assert _wait_for(lambda: Fake.instances and Fake.instances[0].requests), '投递未触发'
+    headers = Fake.instances[0].requests[0]['headers']
+    assert set(headers) == {'Content-Type', 'X-Poserun-Signature', 'X-Poserun-Event',
+                            'User-Agent', 'X-Hub-Signature-256', 'X-GitHub-Event'}
+    assert headers['X-Hub-Signature-256'] == headers['X-Poserun-Signature']
+    assert (headers['X-GitHub-Event'] == headers['X-Poserun-Event']
+            == webhook.EVENT_TYPE == 'activity.completed')
 
 
 def test_duplicate_import_sends_no_second_event(monkeypatch, tmp_path):

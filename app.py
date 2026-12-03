@@ -55,7 +55,6 @@ app.json = FiniteJSONProvider(app)
 _CORS_ORIGINS = ['http://localhost:8080', 'http://127.0.0.1:8080']
 _CORS_ORIGINS += [o.strip() for o in os.environ.get('POSERUN_CORS_ORIGINS', '').split(',') if o.strip()]
 CORS(app, origins=_CORS_ORIGINS)
-
 # 请求限流：按登录用户限（未登录回退到 IP），保护 CPU 密集的分析接口
 def _rate_limit_key():
     try:

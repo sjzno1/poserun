@@ -1,5 +1,4 @@
 """Reproduce offline stage-3 tests, sample API roundtrips and report exports."""
-import tempfile
 import json
 import re
 import subprocess
@@ -15,7 +14,7 @@ def main():
     out.mkdir(exist_ok=True)
     checks = {}
     # Avoid project profile.py shadowing stdlib profile while importing torch.
-    scratch = Path(tempfile.gettempdir())
+    scratch = Path.home()/'.poserun-scratch'
     for name, folder, pattern in [('base', 'calibration', 'test_candidate.py'),
                                   ('extended', 'calibration/tests', 'test_*.py')]:
         result = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s',

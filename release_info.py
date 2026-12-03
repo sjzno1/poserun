@@ -1,5 +1,5 @@
 """Single application capability/version source, not a science validation claim."""
-VERSION = '2.22.0'
+VERSION = '2.27.1'
 CAPABILITIES = {
     'measurement_revision': 'unscored-2d-v1',
     'subject_selection_mode': 'automatic_primary_runner',
@@ -60,17 +60,61 @@ CAPABILITIES = {
     'nutrition_compatible_swaps': 'gated-default-off',
     # 训练完成事件外推 webhook（2.22.0）：WEBHOOK_ENABLED 门控，默认关＝不建投递线程、零网络 I/O。
     # 仅管理员环境配置 WEBHOOK_ENDPOINT＋WEBHOOK_SECRET；端点策略见 running/webhook.py
+    # 2.23.0（r19）：投递同时携带 GitHub 标准头 X-Hub-Signature-256/X-GitHub-Event（与自定义头
+    # 同值同算法），可被 GitHub 格式校验下游（含 Hermes webhook 平台 github pin 路由）原生验签路由。
     # （仅 RFC1918 数字 IP 字面量，http 须 WEBHOOK_ALLOW_LAN=1，http.client 直连不走代理不跟随重定向）。
     'webhook_delivery': 'gated-default-off',
+    # journal 字段级并发合并（2.23.0，r18）：JOURNAL_FIELD_MERGE_ENABLED 门控，默认关＝不写时间戳、
+    # 不发 409、响应键集与旧版逐字节一致（proof 测试）。开时 update/delete 走 base_revision 乐观锁，
+    # 冲突 409 带服务器全字段＋逐字段时间戳＋墓碑，前端字段级合并自动重试恰好一次。
+    # schema v15→v16 additive（journal.field_stamps_json 列，纯加列不受旗标控制，迁移实测 32/32）。
+    'journal_field_merge': 'gated-default-off',
+    # 装备字段级并发合并（2.24.0，r20 C.2）：GEAR_FIELD_MERGE_ENABLED 默认关，关态 gear 全部
+    # 读路径逐字节零变化（proof 差分 30 步序列）。开态 update/retire 走 base_revision 乐观锁，
+    # 冲突 409＋全字段现值＋逐字段时间戳＋退役墓碑。合并引擎与 journal 共用 static/field-merge.js
+    # 单一实现源（r21 起路由协议亦收敛于 running/merge_protocol.py）。schema v16→v17 additive。
+    'gear_field_merge': 'gated-default-off',
+    # 活动字段级并发合并（2.24.0，r21 C.3）：ACTIVITY_FIELD_MERGE_ENABLED 默认关，关态零变化。
+    # 开态手工更正走 base_revision 乐观锁——复用既有 activities.revision 与 activity_revisions
+    # 版本链（不建第二套锁），逐字段时间戳为 additive 新列；老行退 imported_at 并标 stamp_source=row。
+    # schema v17→v18 additive。
+    'activity_field_merge': 'gated-default-off',
+    # 逐圈数据通路（2.25.0，r22+r23）：LAPS_IMPORT_ENABLED 开时 FIT Lap 消息进 laps 表并在
+    # 活动详情渲染圈表；LAP_BACKFILL_ENABLED 开时佳明页可批量补采历史活动圈数（守共享
+    # 日预算/冷却，幂等）。两片须同开（backfill 单开会白花下载预算）。关态全部零变化。
+    'laps_pipeline': 'gated-default-off',
+    'lap_backfill': 'gated-default-off',
+    # 圈数补采候选扩围（2.26.0，r24）：同一 LAP_BACKFILL_ENABLED 门内，候选白名单由
+    # source='garmin_api' 扩到 legacy source='api'（探针实证那 86 条历史行同属佳明 API 通路），
+    # 仍要求带 garmin_activity_id、未软删、当前零圈；demo/zip/fit 等来源继续排除。无新旗标、
+    # 无 schema 变化，关态零行为变化（候选函数只在门内被调用）。
+    'lap_backfill_legacy_scope': 'additive-no-new-flag',
+    # 海拔回填（2.26.0，r25）：elevation_gain_m 只取设备记账 total_ascent
+    # （session.total_ascent → Σlap.total_ascent → NULL），绝不逐点差分；写入仅在
+    # LAP_BACKFILL_ENABLED 门内（批量补采／单条 fit-download／自动同步 flags 三条通路），
+    # 且只补现值 IS NULL 的行（幂等、不覆盖既有）。共享解析层 want_elevation 默认 False＝
+    # 连键都不出现，GPX 既有海拔算法不受影响。无新旗标、无 schema 迁移（v18 不变）。
+    'elevation_backfill': 'additive-no-new-flag',
     # owner 模块开关（2.22.0）：ModulePreferences 支持 4 个模块（share_card/export/nutrition/video_library），
     # owner 可独立 opt-out；部署旗标（SHARE_CARD_ENABLED/EXPORT_ENABLED/NUTRITION_ENABLED/VIDEO_LIBRARY_ENABLED）
     # 仍为总开关——旗标关时 owner 开关无效果（零行为变化）。
-    'owner_module_switches': 'additive-optout',
+    'owner_module_switches': 'additive-optout',  # 含区间、轨迹与训练计划草案
     # AI 急停（2.22.0）：POSE_AI_DISABLED 实例级旗标，优先于一切 AI 相关旗标（含 TRAINING_ADVICE_ENABLED）；
     # 急停时入口不渲染＋路由无条件 404，owner 设置不能解除。默认关＝零行为变化。
     'ai_emergency_stop': 'gated-default-off',
     # OpenAPI spec（2.22.0）：OPENAPI_SPEC_ENABLED 门控，默认关＝路由不注册＝真实 404（与任意 404 字节一致）。
     # 产物由 tools/openapi_gen.py 离线生成到 docs/openapi.json（不入 static/，无静态旁路）。
     'openapi_spec': 'gated-default-off',
+    # 逐圈「无位移圈」治理（2.27.0，r27）：LAP_HYGIENE_ENABLED 门控，默认关＝详情响应无
+    # lap_hygiene 键、UI 零新增节点（关态逐字节零变化）。开态只多一个 lap_hygiene 键
+    # （counts/stationary_duration_s/stationary_distance_m/thresholds），laps 数组每行
+    # 键集与数值不变。连续 stationary 圈前端折叠为 details 行（textContent，禁 innerHTML），
+    # short 圈配速追加「可疑」；阈值默认 20m/200m，config 可覆盖。纯判据层，零库改动。
+    'lap_hygiene': 'gated-default-off',
+    # r30 页面 owner 提示 cookie 加固（2.27.1）：PAGE_PREF_OWNER_HINT_ENABLED 门控，
+    # 默认关＝不注册 before/after_request 钩子，/api/* 全链路零 Set-Cookie（关态响应头
+    # 与基线逐字节一致，byte_diff_headers 15/15 MATCH 实证）。开态 cookie 值改不透明
+    # HMAC 句柄（不可解出 uid）、secure=True 恒定、max_age=30天、httponly+samesite=Strict。
+    'page_pref_owner_hint': 'gated-default-off',
 }
 NOTICE = '仅描述二维几何，不输出总分、等级、触地结论或训练诊断。覆盖率不是准确率。'

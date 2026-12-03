@@ -5,7 +5,7 @@
 
 ## 安全边界（硬约束）
 
-- 零生产接触：不连接生产实例地址，不写库、不重启、不改生产配置。
+- 零生产接触：不连接 `192.168.1.24:8080`，不写库、不重启、不改生产配置。
 - 不换默认模型：生产 `PoseAnalyzer.MODEL_PATH` 仍硬编码 `data/models/yolo11n-pose.pt`，本工具不改它。
 - 不读用户私密视频：样本仅本地合成 + Wikimedia Commons 公开许可文件（CC BY / CC BY-SA）。
 - 本地推理：ultralytics CPU（本机 M4 Pro）。YOLO 走本机 CPU，**与 6.4 的 oMLX 无关**（oMLX 不能驱动 YOLO 权重）；
@@ -39,8 +39,8 @@
 
 ```bash
 cd /path/to/poserun
-FX=/tmp/poserun-form-ab-shadow/fixtures
-EV=/tmp/poserun-form-ab-shadow/evidence
+FX=/path/to/fixtures
+EV=/path/to/evidence
 
 # 1) 生成样本（需先下载公开素材到 FX，见 manifest 的 source_url）
 python3 tools/form_ab_shadow/make_samples.py --fixtures-dir "$FX" \

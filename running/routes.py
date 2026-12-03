@@ -1,11 +1,20 @@
-"""Additive routes; no dependency on the video inference stack. AGPL-3.0"""
+"""Additive routes; no dependency on the video inference stack. AGPL-3.0
+
+C.3 字段级并发合并收尾至活动表：PATCH /activities/<id>（手工更正）与 DELETE /activities/<id>
+在 ACTIVITY_FIELD_MERGE_ENABLED 开时接受 base_revision 乐观锁基线，冲突 → 409＋服务器现值
+全字段＋逐字段时间戳＋墓碑，非法基线 → 400；旗标关（默认）＝两枚端点与基线逐字节一致。
+解析与 409 组装复用 running/merge_protocol.py（journal/gear/activities 单一实现源）；
+版本历史仍由既有 /activities/<id>/revisions（activity_revisions）承载。
+"""
 import re
 from datetime import date
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .weekly_report import weekly_report, DEFAULT_ZONE
 from .share_card import ShareSourceDenied, render_share_card_svg, share_card_source_allowed
 from .training_stats import training_stats
-from .running_store import DeviceSourceError
+from .merge_protocol import conflict_response, parse_base_revision
+from .running_store import DeviceSourceError, RevisionConflict
+from . import running_store as _rs
 from .module_settings import FLAGS, module_enabled
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 from .fit_import import MAX_FIT_BYTES, RUNNING_SUB_SPORTS
@@ -15,9 +24,11 @@ from .health_shards import (fetch_health_shards, date_range, DEFAULT_FETCH_DAYS,
 from .garmin_sync import (SyncConnectionExpired, SyncCoolingDown, SyncNotConnected,
                           SyncBudgetExhausted, SyncFailure)
 from .track_import import parse_upload
+from . import track_import as _ti
 from .track_map import extract_track_points, simplify_track, build_metric_samples
 from .export_data import export_activities, build_csv, build_json, dumps_json
 from .zone_analysis import activity_zones, zone_trend, ZONE_KINDS
+from .lap_hygiene import lap_hygiene_on, lap_hygiene_summary
 from measurement_safety import finite
 
 MANUAL_EVIDENCE = '手工记录：跑者自填，未核验'
@@ -44,6 +55,11 @@ def make_blueprint(store):
     def login_required():
         if not getattr(g, 'current_user', None):
             return jsonify(error='请先登录'), 401
+
+    def activity_merge_on():
+        """C.3 activities 独立旗标（journal/gear 开不代表活动开，三张表各自灰度）。
+        单一事实来源＝running_store 模块级变量（register_running 从 env/config 同步）。"""
+        return bool(_rs.ACTIVITY_FIELD_MERGE_ENABLED)
 
     @bp.get('/modules')
     def modules():
@@ -75,13 +91,13 @@ def make_blueprint(store):
                     return jsonify(error='未知的 subtype 筛选值'), 400
                 subtype = raw_subtype
         # ②地图维度：has_track 旗标仅当 TRACK_MAP_ENABLED 开才计算（关＝列表形状与既有逐字节一致，零行为变化）。
-        track_enabled = bool(current_app.config['TRACK_MAP_ENABLED'])
+        track_enabled = module_enabled('track')
         rows = store.activities(g.current_user['id'], limit, offset, subtype=subtype,
                                 with_track_flags=track_enabled)
         return jsonify(activities=rows,limit=limit,offset=offset,
                        track_map_enabled=track_enabled,
                        facet_charts_enabled=current_app.config['FACET_CHARTS_ENABLED'],
-                       zones_enabled=current_app.config['ZONES_ENABLED'],
+                       zones_enabled=module_enabled('zones'),
                        garmin_zip_import_enabled=current_app.config['GARMIN_ZIP_IMPORT_ENABLED'],
                        share_card_enabled=module_enabled('share_card'),
                        subtype_filter_enabled=bool(current_app.config['SUBTYPE_BACKFILL_ENABLED']))
@@ -95,6 +111,21 @@ def make_blueprint(store):
         if module_enabled('share_card'):
             activity['share_card_source_allowed'] = share_card_source_allowed(activity['source'])
         laps = store.activity_laps(g.current_user['id'], aid) or []
+        if _ti.laps_import_on():
+            # r22 additive：仅开态多一个能力广告键（关态响应键集与基线逐字节相同）。
+            # 圈数据本身基线就在（laps 键），真断点是 FIT 不产圈＋前端零消费。
+            if lap_hygiene_on(current_app):
+                # r27 additive：LAP_HYGIENE_ENABLED 门内只多一个 lap_hygiene 键；
+                # laps 数组每行的键集与数值不变。
+                return jsonify(activity=activity, laps=laps, evidence_status=evidence, score=None,
+                               laps_enabled=True,
+                               lap_hygiene=lap_hygiene_summary(current_app, laps))
+            return jsonify(activity=activity, laps=laps, evidence_status=evidence, score=None,
+                           laps_enabled=True)
+        if lap_hygiene_on(current_app):
+            # r27：LAPS_IMPORT 关但 LAP_HYGIENE 开——仍加 lap_hygiene（圈数据基线就在）。
+            return jsonify(activity=activity, laps=laps, evidence_status=evidence, score=None,
+                           lap_hygiene=lap_hygiene_summary(current_app, laps))
         return jsonify(activity=activity, laps=laps, evidence_status=evidence, score=None)
 
     @bp.post('/subtype/backfill')
@@ -342,7 +373,7 @@ def make_blueprint(store):
     @bp.get('/activities/<int:aid>/track')
     def activity_track(aid):
         """离线轨迹地图数据：仅本人未软删活动；开关关 → 404；无轨迹 → has_track=False。"""
-        if not current_app.config['TRACK_MAP_ENABLED']:
+        if not module_enabled('track'):
             return jsonify(error='轨迹地图未开启'), 404
         activity = store.activity(g.current_user['id'], aid)
         if activity is None:
@@ -364,7 +395,8 @@ def make_blueprint(store):
         if activity is None:
             return jsonify(error='活动不存在'), 404
         metrics = store.activity_metrics(g.current_user['id'], aid)
-        track = store.activity_track(g.current_user['id'], aid)
+        track = (store.activity_track(g.current_user['id'], aid)
+                 if module_enabled('track', 'FACET_CHARTS_ENABLED') else None)
         return jsonify(activity=activity, metrics=metrics, has_metrics=metrics is not None,
                        axis='distance', track=track,
                        evidence_status='本人导入逐点指标 · 未核验', score=None)
@@ -375,7 +407,7 @@ def make_blueprint(store):
 
     @bp.get('/zones/thresholds')
     def zones_thresholds_list():
-        if not current_app.config['ZONES_ENABLED']:
+        if not module_enabled('zones'):
             return jsonify(error='区间功能未启用'), 404
         uid = g.current_user['id']                 # 仅会话 uid；?owner= 伪造无效（不读取）
         kind = request.args.get('kind')
@@ -385,7 +417,7 @@ def make_blueprint(store):
 
     @bp.post('/zones/thresholds')
     def zones_thresholds_save():
-        if not current_app.config['ZONES_ENABLED']:
+        if not module_enabled('zones'):
             return jsonify(error='区间功能未启用'), 404
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
@@ -399,7 +431,7 @@ def make_blueprint(store):
 
     @bp.get('/activities/<int:aid>/zones')
     def activity_zones_view(aid):
-        if not current_app.config['ZONES_ENABLED']:
+        if not module_enabled('zones'):
             return jsonify(error='区间功能未启用'), 404
         uid = g.current_user['id']
         activity = store.activity(uid, aid)        # owner-scoped：非本人/软删 → None → 404
@@ -412,7 +444,7 @@ def make_blueprint(store):
 
     @bp.get('/zones/trend')
     def zones_trend_view():
-        if not current_app.config['ZONES_ENABLED']:
+        if not module_enabled('zones'):
             return jsonify(error='区间功能未启用'), 404
         kind = request.args.get('kind', 'hr')
         if kind not in ZONE_KINDS:
@@ -466,7 +498,7 @@ def make_blueprint(store):
     @bp.get('/plan')
     def plan_view():
         """生成/读取当前草案：有已保存版本 → 读取；无 → 按当前数据即时生成（不落库）。"""
-        if not current_app.config['TRAINING_PLAN_ENABLED']:
+        if not module_enabled('training_plan'):
             return jsonify(error='训练计划未启用'), 404
         from .training_plan import training_plan
         uid = g.current_user['id']                   # 仅会话 uid；?owner= 伪造无效（不读取）
@@ -482,7 +514,7 @@ def make_blueprint(store):
     @bp.put('/plan')
     def plan_save():
         """保存用户调整为新版本（版本单调递增；diff 相对上一版本）。首版 201。"""
-        if not current_app.config['TRAINING_PLAN_ENABLED']:
+        if not module_enabled('training_plan'):
             return jsonify(error='训练计划未启用'), 404
         from datetime import datetime, timezone as _tz
         from .training_plan import training_plan, validate_plan_content, plan_diff
@@ -516,7 +548,7 @@ def make_blueprint(store):
     @bp.post('/plan/confirm')
     def plan_confirm():
         """确认当前版本 → confirmed＋confirmed_at；无已保存版本 404；已确认 400。"""
-        if not current_app.config['TRAINING_PLAN_ENABLED']:
+        if not module_enabled('training_plan'):
             return jsonify(error='训练计划未启用'), 404
         result = store.confirm_plan(g.current_user['id'])
         if result is None:
@@ -530,7 +562,7 @@ def make_blueprint(store):
     @bp.post('/plan/undo')
     def plan_undo():
         """撤销：软删当前版本、回退到上一版本（行保留可审计）；无上一版本 400。"""
-        if not current_app.config['TRAINING_PLAN_ENABLED']:
+        if not module_enabled('training_plan'):
             return jsonify(error='训练计划未启用'), 404
         result = store.undo_plan(g.current_user['id'])
         if result is None:
@@ -633,10 +665,23 @@ def make_blueprint(store):
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return jsonify(error='请求体无效'), 400
+        # C.3 activities 字段级并发合并：base_revision 只在旗标开时参与乐观锁，关态（旧客户端）
+        # 连非法值也静默忽略 → 逐字节零变化。_manual_payload 是白名单映射（只取 start_time/
+        # distance_km/duration_min/avg_hr/notes 并换算单位），协议字段 base_revision 天然不会
+        # 进入可更正字段集合，无需额外剔除。
+        revision, bad = parse_base_revision(data.get('base_revision'), 'base_revision' in data,
+                                            activity_merge_on())
+        if bad is not None:
+            return bad
         try:
-            row = store.update_manual(g.current_user['id'], aid, _manual_payload(data))
+            row = store.update_manual(g.current_user['id'], aid, _manual_payload(data),
+                                      base_revision=revision)
         except DeviceSourceError as exc:
             return jsonify(error=str(exc)), 403
+        except RevisionConflict as exc:
+            # 409 + 服务器现值全字段 + 各字段更新时间戳 + 墓碑（同事务内读出，与拒绝写入一致；
+            # 既未写入活动行，也未产生 activity_revisions 快照）。
+            return conflict_response(exc)
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         if row is None:
@@ -647,7 +692,21 @@ def make_blueprint(store):
     def delete_manual(aid):
         if not current_app.config['MANUAL_ENTRY_ENABLED']:
             return jsonify(error='手工补录未开启'), 404
-        result = store.soft_delete(g.current_user['id'], aid)
+        # 删除是破坏性操作：开态同样带基线（优先 query 参数，其次 JSON 体——旧客户端两者都不带
+        # → 零变化），冲突一律 409 转人工，不自动合并、不自动重试。
+        if 'base_revision' in request.args:
+            raw, present = request.args.get('base_revision'), True
+        else:
+            body = request.get_json(silent=True)
+            raw = body.get('base_revision') if isinstance(body, dict) else None
+            present = isinstance(body, dict) and 'base_revision' in body
+        revision, bad = parse_base_revision(raw, present, activity_merge_on())
+        if bad is not None:
+            return bad
+        try:
+            result = store.soft_delete(g.current_user['id'], aid, base_revision=revision)
+        except RevisionConflict as exc:
+            return conflict_response(exc)
         if result is None:
             return jsonify(error='活动不存在'), 404
         if result is False:
@@ -677,21 +736,31 @@ def make_blueprint(store):
         data['weekly_report_enabled'] = current_app.config['WEEKLY_REPORT_ENABLED']
         data['gear_enabled'] = current_app.config['GEAR_ENABLED']
         data['training_stats_enabled'] = current_app.config['TRAINING_STATS_ENABLED']
-        data['track_map_enabled'] = current_app.config['TRACK_MAP_ENABLED']
-        data['saved_routes_enabled'] = current_app.config['SAVED_ROUTES_ENABLED']
+        data['track_map_enabled'] = module_enabled('track')
+        data['saved_routes_enabled'] = module_enabled('track', 'SAVED_ROUTES_ENABLED')
         data['export_enabled'] = module_enabled('export')
         data['load_enabled'] = current_app.config['LOAD_ENABLED']
         data['facet_charts_enabled'] = current_app.config['FACET_CHARTS_ENABLED']
-        data['zones_enabled'] = current_app.config['ZONES_ENABLED']
+        data['zones_enabled'] = module_enabled('zones')
         data['training_advice_enabled'] = (
             not current_app.config['POSE_AI_DISABLED']
             and current_app.config['TRAINING_ADVICE_ENABLED'])
-        data['training_plan_enabled'] = current_app.config['TRAINING_PLAN_ENABLED']
-        if current_app.config.get('DIDA_SYNC_ENABLED'):
+        data['training_plan_enabled'] = module_enabled('training_plan')
+        if module_enabled('training_plan', 'DIDA_SYNC_ENABLED'):
             data['dida_sync_enabled'] = True
         data['garmin_zip_import_enabled'] = current_app.config['GARMIN_ZIP_IMPORT_ENABLED']
         data['video_library_enabled'] = module_enabled('video_library')
         data['nutrition_enabled'] = module_enabled('nutrition')
+        # C.1 字段级并发合并：旗标开才追加键（关＝dashboard 响应与旧版逐字节一致，零行为变化）；
+        # 前端据此决定是否带 base_revision、是否做 409 字段级合并与离线横幅。
+        if _rs.JOURNAL_FIELD_MERGE_ENABLED:
+            data['journal_field_merge_enabled'] = True
+        # C.2 gear 字段级并发合并：同样仅旗标开才追加键（关＝dashboard 响应逐字节一致）。
+        if _rs.GEAR_FIELD_MERGE_ENABLED:
+            data['gear_field_merge_enabled'] = True
+        # C.3 activities 字段级并发合并：同手法，第三个独立旗标（关＝逐字节一致）。
+        if _rs.ACTIVITY_FIELD_MERGE_ENABLED:
+            data['activity_field_merge_enabled'] = True
         return jsonify(data)
 
     @bp.get('/weekly-report')

@@ -93,7 +93,7 @@ print(json.dumps({'valid_requests':len(valid),'invalid_requests':len(invalid),'p
 def main():
     output = ROOT/'calibration/results-target-stage6'
     output.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='poserun-target-api-', dir=Path(tempfile.gettempdir())) as directory:
+    with tempfile.TemporaryDirectory(prefix='poserun-target-api-', dir=Path.home()/'.poserun-scratch') as directory:
         sandbox = Path(directory)
         for file in ROOT.glob('*.py'):
             shutil.copy2(file, sandbox/file.name)

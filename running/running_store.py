@@ -25,7 +25,33 @@ hidden 软下架、到期自动下架；只存元数据不存视频字节，媒�
 回滚到 v11 代码仅重置 user_version，新表留存无害，不 DROP 任何数据。
 P3 缺口批切片⑨ schema v13：additive 新增 nutrition_pref 补给/饮水卡本人偏好表
 （user_id 主键单行、allergens_exclude JSON 列表、diet_pattern、climate_hint、updated_at；
-读不建行、upsert 覆盖）；回滚到 v12 代码仅重置 user_version，新表留存无害，不 DROP 任何数据。"""
+读不建行、upsert 覆盖）；回滚到 v12 代码仅重置 user_version，新表留存无害，不 DROP 任何数据。
+C.1 字段级并发合并切片 schema v16：additive 给 journal 增列 field_stamps_json（每字段最近
+更新时间戳，供 409 冲突响应回传「各字段更新时间戳」）；老行该列为 NULL，服务端按行级
+updated_at/created_at 等价推导（stamp_source='row'），绝不 DROP/改写既有行；journal.revision
+（每行服务器版本号）自 v3 起已存在且 NOT NULL DEFAULT 0，老行天然为 0，本切片只做增量比较，
+不改其语义；journal_revisions 快照表结构不动，其 prior_json 已含 revision，可继续用于字段级对账。
+回滚到 v15 代码仅重置 user_version，新列留存无害（旧代码用 SELECT * 读到多出的列会被
+_journal_row_public 之外路径忽略——journal 读路径已显式剥离该列），不 DROP 任何数据。
+C.2 字段级并发合并扩展至装备 schema v17：additive 给 gear 增列 revision（行级乐观锁基线，
+journal.revision 自 v3 即有、gear 从未有，本片照同一声明 NOT NULL DEFAULT 0 补列）与
+field_stamps_json（每字段最近更新时间戳，语义与 journal 完全同构、共用同一批 helper）；
+迁移只 ALTER ADD COLUMN、老库缺 gear 表跳过（v1/v2 时代 gear 尚未建，由 BASE_SCHEMA 建全列），
+既有行 revision 天然回填为 0、新列保持 NULL，绝不 DROP/改写既有行。GEAR_FIELD_MERGE_ENABLED
+默认关＝gear 全部读路径逐字节零变化：两新列在对外投影里剥离（field_stamps_json 恒剥离、
+revision 仅旗标开时暴露），关态永不写入新列。回滚到 v16 代码仅重置 user_version，
+新列留存无害（旧代码的 gear 读路径全经 _gear_with_stats 出口统一剥离），不 DROP 任何数据。
+C.3 字段级并发合并收尾至活动表 schema v18：**复用** activities 自 v2 起就存在的 revision
+列（乐观锁基线，update_manual 早已 revision+1）与既有 activity_revisions 版本链（更正历史
+快照，建表于本文件 BASE_SCHEMA、写入在 update_manual、读取在 revisions()），**不建第二套
+乐观锁、不加第二张版本表**；仅 additive 补 activities.field_stamps_json TEXT（逐字段
+更新时间戳，语义与 journal v16 / gear v17 完全同构、共用同一批 helper）。老行该列保持
+NULL，读时按行级 imported_at 等价推导并标 stamp_source='row'（activities 既无 updated_at
+也无 created_at，imported_at 就是该行的建行时刻）。ACTIVITY_FIELD_MERGE_ENABLED 默认关＝
+活动全部读/写路径逐字节零变化：该列恒不写入、恒在对外投影里剥离（activities 的 revision 列
+本就对客户端可见，故本切片开态也不新增任何响应键），关态不比 revision、不 409。
+回滚到 v17 代码仅重置 user_version，新列留存无害（活动读路径全经 public_activity 出口剥离），
+不 DROP 任何数据。"""
 import json
 import os
 import sqlite3
@@ -39,7 +65,7 @@ MAX_NOTES = 2000
 MAX_GEAR_NAME = 120
 MAX_JOURNAL_BODY = 20000
 MAX_ROUTE_NAME = 80
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 18
 
 # 字段级加密旗标：默认关（关闭时对现有行为逐字节不变，不加解密、不改写库）。
 # 开启后 journal.private_notes 写入加密、读时解密；密文自识别（enc:v1: 前缀），双读兼容历史明文。
@@ -55,6 +81,35 @@ FIELD_ENCRYPTION_USE_KEYRING = True
 # 字段加密主密钥目录（相对数据库所在目录）：必须是持久卷，见 RunningStore._vault 注释。
 FIELD_VAULT_SUBDIR = 'field-vault'
 
+# 字段级并发合并旗标（C.1 最小垂直切片）：默认关。
+# 关时的硬契约＝旧行为逐字节零变化：请求体里的 base_revision 一律忽略（不比较、不 409）、
+# journal.field_stamps_json 永不写入（保持 NULL）、响应体键集与旧版完全一致；
+# 带 base_revision 的旧客户端也不会因为本旗标关而拿到新键。
+# 开时的增量为：带 base_revision 的更新/删除在同事务内比对行级 revision，不一致 → 409 +
+# 当前行全字段值 + 各字段更新时间戳；每次成功写入顺带记录各字段时间戳。
+# revision 列与 field_stamps_json 列的 schema 迁移/回填不受本旗标控制（纯加列无害）。
+JOURNAL_FIELD_MERGE_ENABLED = False
+# C.2 同模式扩展至装备（gear 表）旗标：默认关。关时硬契约与 journal 完全同款——
+# base_revision 一律忽略（不比较、不 409）、gear.field_stamps_json/revision 对外不暴露且
+# 关态零写入、响应键集与旧版逐字节一致；开时带 base_revision 的更新/退役在同事务内比对
+# gear.revision，不等 → 409＋当前行全字段值＋各字段更新时间戳＋墓碑（retired_on/deleted_at）。
+GEAR_FIELD_MERGE_ENABLED = False
+# C.3 同模式收尾至活动表（activities）旗标：默认关（独立灰度，与 journal/gear 互不牵连）。
+# 关时硬契约与两片同款——base_revision 一律忽略（不比较、不 409）、activities.field_stamps_json
+# 零写入且恒在对外投影里剥离、响应键集与旧版逐字节一致；开时带 base_revision 的更正/删除在
+# 同事务内比对 activities.revision（该列自 schema v2 即有，本片只比较不改语义），不等 →
+# 409＋服务器现值全字段＋逐字段时间戳＋deleted_at 墓碑。版本历史仍由既有 activity_revisions
+# 承载（本切片不新增版本表，也不改 prior_json 结构）。
+ACTIVITY_FIELD_MERGE_ENABLED = False
+# journal 中用户可编辑、参与字段级合并的字段（单文档语义；entry_date 受每日一条唯一索引约束）。
+JOURNAL_EDITABLE_FIELDS = ('entry_date', 'body', 'private_notes')
+# gear 中用户可编辑、参与字段级合并的字段（retired_on 只经退役流程写入，作为墓碑字段呈现）。
+GEAR_EDITABLE_FIELDS = ('name', 'brand_model', 'started_on', 'notes', 'max_distance_km')
+# activities 中可更正、参与字段级合并的字段（＝update_manual 的字段集合；设备来源记录仍只读，
+# 见 DeviceSourceError。elevation_gain_m/subtype/device 等列不在手工更正路径里，故不参与合并，
+# 免得把「不可更正的列」当成可冲突字段回给客户端）。
+ACTIVITY_EDITABLE_FIELDS = ('start_time', 'distance_m', 'duration_s', 'avg_hr', 'notes')
+
 BASE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS activities (
       id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL,
@@ -64,6 +119,7 @@ BASE_SCHEMA = """
       imported_at TEXT NOT NULL,
       notes TEXT, deleted_at TEXT, revision INTEGER NOT NULL DEFAULT 0,
       subtype TEXT,
+      field_stamps_json TEXT,
       UNIQUE(user_id,file_sha256), UNIQUE(user_id,garmin_activity_id));
     CREATE INDEX IF NOT EXISTS activity_user_time ON activities(user_id,start_time);
     CREATE TABLE IF NOT EXISTS garmin_connection (
@@ -87,6 +143,7 @@ BASE_SCHEMA = """
       name TEXT NOT NULL, brand_model TEXT, started_on TEXT, retired_on TEXT,
       notes TEXT, max_distance_km REAL,
       created_at TEXT NOT NULL, deleted_at TEXT,
+      revision INTEGER NOT NULL DEFAULT 0, field_stamps_json TEXT,
       UNIQUE(user_id,id));
     CREATE TABLE IF NOT EXISTS gear_activity (
       user_id INTEGER NOT NULL, activity_id INTEGER NOT NULL, gear_id INTEGER NOT NULL,
@@ -103,6 +160,7 @@ BASE_SCHEMA = """
       entry_date TEXT NOT NULL, body TEXT NOT NULL, private_notes TEXT,
       created_at TEXT NOT NULL, updated_at TEXT,
       revision INTEGER NOT NULL DEFAULT 0, deleted_at TEXT,
+      field_stamps_json TEXT,
       UNIQUE(user_id,id));
     CREATE UNIQUE INDEX IF NOT EXISTS journal_owner_date ON journal(user_id,entry_date) WHERE deleted_at IS NULL;
     CREATE TABLE IF NOT EXISTS journal_revisions (
@@ -189,6 +247,33 @@ class JournalDateConflict(ValueError):
     """同一天已有未删除日志（每日一条，软删后可重建）。"""
 
 
+class RevisionConflict(Exception):
+    """乐观锁冲突（C.1 journal / C.2 gear / C.3 activities 共用）：客户端 base_revision 落后于
+    服务器当前 revision（仅对应旗标开时可能抛出）。
+
+    payload 就是 409 响应体需要的全部内容（服务端在同一事务内读出，保证与拒绝写入一致）：
+      revision         服务器当前行版本
+      fields           服务器当前全字段值（表各自的 EDITABLE_FIELDS；journal 的 private_notes
+                       已解密——409 只在 owner 自己的写路径上出现；gear 额外呈现 retired_on 墓碑字段）
+      field_updated_at 各字段最近更新时间戳（历史行无字段级记录时按行级 updated_at/created_at/
+                       imported_at 推导）
+      stamp_source     'field'＝字段级真实时间戳；'row'＝行级近似值（不谎称精确）
+      deleted_at       删除/退役墓碑（字段级合并时「删除保持删除」的依据）
+    """
+
+    def __init__(self, payload, message='该记录已被其他端更新，需要字段级合并'):
+        super().__init__(message)
+        self.message = message
+        self.payload = payload
+
+
+class JournalRevisionConflict(RevisionConflict):
+    """journal 乐观锁冲突（C.1 原异常，语义与文案不变；payload 契约见 RevisionConflict）。"""
+
+    def __init__(self, payload, message='该日志已被其他端更新，需要字段级合并'):
+        super().__init__(payload, message)
+
+
 def _normalize_start(value):
     if not str(value or '').strip():
         raise ValueError('开始时间必填')
@@ -201,6 +286,30 @@ def _normalize_start(value):
 def _check_notes(value):
     if value is not None and (not isinstance(value, str) or len(value) > MAX_NOTES):
         raise ValueError('备注不能超过 %d 字' % MAX_NOTES)
+
+
+def _field_changed(new, old):
+    """逐字段时间戳的「值真的变了」判定（C.3 activities 专用口径，见下）。
+    activities 的 API 单位是 km/分钟、存储单位是 m/秒（routes._manual_payload 乘 1000/60），
+    同值往返换算带浮点噪声（12345 → 12.345 → 12345.000000000002）：严格 != 会把「用户没碰过的
+    字段」标成刚改过，字段级合并就会把该字段错误地判给本端并顶掉别处的较新编辑。故数值列按
+    相对＋绝对容差（1e-6，远小于任何有意义的距离/时长精度）判等；含 None 或跨类型仍判为已变。
+    journal/gear 未改用本判定：它们的可合并字段没有单位换算（字符串/日期/原样浮点）。"""
+    if isinstance(new, bool) or isinstance(old, bool) or new is None or old is None:
+        return new != old
+    if isinstance(new, (int, float)) and isinstance(old, (int, float)):
+        return abs(new - old) > 1e-6 * max(1.0, abs(old))
+    return new != old
+
+
+def public_activity(row):
+    """activities 对外行投影（C.3）：内部实现列 field_stamps_json 恒剥离——逐字段时间戳只在
+    409 冲突体里回传，列表/详情/看板/新建回执等常规读路径的响应键集与旧版逐字节一致。
+    revision 列自 schema v2 起本就对外可见（手工补录页用它显示「已更正 N 次」），故不剥离，
+    本切片开/关两态的键集都不变。所有 SELECT * FROM activities 的出口都必须经此函数。"""
+    data = dict(row)
+    data.pop('field_stamps_json', None)
+    return data
 
 
 class RunningStore:
@@ -243,6 +352,40 @@ class RunningStore:
                 if version < 14:
                     if 'subtype' not in {row[1] for row in conn.execute('PRAGMA table_info(activities)')}:
                         conn.execute('ALTER TABLE activities ADD COLUMN subtype TEXT')
+                if version < 16:
+                    # C.1 字段级并发合并：additive 补字段时间戳列；老行保持 NULL（读时按行级
+                    # updated_at/created_at 等价推导），绝不改写既有行、绝不 DROP。
+                    # journal 表尚未存在的极老库（v1/v2，journal 于 v3 引入）跳过 ALTER：
+                    # 下面的 executescript(BASE_SCHEMA) 会直接建含该列的新表（无历史行可回填）。
+                    # journal.revision 自 v3 起已在表定义中（NOT NULL DEFAULT 0），老行天然为 0。
+                    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                    if 'journal' in tables and 'field_stamps_json' not in {row[1] for row in conn.execute('PRAGMA table_info(journal)')}:
+                        conn.execute('ALTER TABLE journal ADD COLUMN field_stamps_json TEXT')
+                if version < 17:
+                    # C.2 gear 字段级并发合并：additive 补行版本与字段时间戳列；既有行 revision
+                    # 由 DEFAULT 0 天然回填、field_stamps_json 保持 NULL（读时按行级 created_at
+                    # 等价推导并标 stamp_source='row'），绝不改写既有行、绝不 DROP。
+                    # gear 表尚未存在的极老库（v1/v2）跳过 ALTER，由下面的
+                    # executescript(BASE_SCHEMA) 直接建含新列的表（与 journal v16 同一写法）。
+                    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                    if 'gear' in tables:
+                        gear_cols = {row[1] for row in conn.execute('PRAGMA table_info(gear)')}
+                        if 'revision' not in gear_cols:
+                            conn.execute('ALTER TABLE gear ADD COLUMN revision INTEGER NOT NULL DEFAULT 0')
+                        if 'field_stamps_json' not in gear_cols:
+                            conn.execute('ALTER TABLE gear ADD COLUMN field_stamps_json TEXT')
+                if version < 18:
+                    # C.3 activities 字段级并发合并：只 additive 补逐字段时间戳列。
+                    # activities.revision（乐观锁基线）与 activity_revisions（版本链）自 v2 起
+                    # 就存在，本切片复用、不新建第二套锁/第二张版本表；既有行 revision 保持原值
+                    # （已更正过的行不为 0），新列保持 NULL（读时按行级 imported_at 等价推导并
+                    # 标 stamp_source='row'），绝不改写既有行、绝不 DROP。
+                    # 极老库（activities 尚未建立）跳过 ALTER，由下面的
+                    # executescript(BASE_SCHEMA) 直接建含新列的表（与 journal v16 / gear v17 同写法）。
+                    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                    if 'activities' in tables and \
+                            'field_stamps_json' not in {row[1] for row in conn.execute('PRAGMA table_info(activities)')}:
+                        conn.execute('ALTER TABLE activities ADD COLUMN field_stamps_json TEXT')
                 conn.executescript(BASE_SCHEMA)
             conn.execute('PRAGMA user_version=%d' % SCHEMA_VERSION)
         os.chmod(self.path, 0o600)
@@ -353,12 +496,19 @@ class RunningStore:
             (start_time=? AND sport=? AND (source='demo')=(?='demo') AND abs(distance_m-?)<=1 AND abs(duration_s-?)<=1))""",
             (uid,activity.get('file_sha256'),activity.get('garmin_activity_id'),activity['start_time'],activity['sport'],activity['source'],activity['distance_m'],activity['duration_s'])).fetchone()
         if duplicate:
-            return dict(duplicate), False
+            return public_activity(duplicate), False
         columns = ('start_time','sport','distance_m','duration_s','avg_hr','elevation_gain_m','source','device','file_sha256','garmin_activity_id','notes','subtype')
+        values = tuple(activity.get(k) for k in columns)
+        now = datetime.now(timezone.utc).isoformat()
+        if self._merge_enabled(activity=True):
+            # C.3 旗标开：新建活动即记录各可更正字段时间戳（同一 imported_at 时刻），供后续
+            # 409 字段级对账；关态不写该列（保持 NULL），INSERT 语句与旧版逐字节相同。
+            columns += ('field_stamps_json',)
+            values += (json.dumps({f: now for f in ACTIVITY_EDITABLE_FIELDS}, ensure_ascii=False),)
         cur = conn.execute('INSERT INTO activities (user_id,'+','.join(columns)+',imported_at) VALUES ('+','.join('?' for _ in range(len(columns) + 2))+')',
-            (uid,)+tuple(activity.get(k) for k in columns)+(datetime.now(timezone.utc).isoformat(),))
+            (uid,)+values+(now,))
         row = conn.execute('SELECT * FROM activities WHERE id=?',(cur.lastrowid,)).fetchone()
-        return dict(row), True
+        return public_activity(row), True
 
     def _insert_lap(self, conn, uid, aid, lap):
         def clean(value):
@@ -384,24 +534,40 @@ class RunningStore:
         payload['sport'] = 'running'
         return self.add(uid, payload)
 
-    def update_manual(self, uid, aid, payload):
+    def update_manual(self, uid, aid, payload, base_revision=None):
+        """手工更正（活动表唯一的用户更正路径，设备来源记录只读）。
+        C.3 字段级并发合并（ACTIVITY_FIELD_MERGE_ENABLED，默认关）：
+        - 乐观锁基线复用既有 activities.revision（v2 起就有、本函数一直在 +1），
+          **不新建第二套锁**；版本历史继续由既有 activity_revisions 承载，**不加第二张版本表**；
+        - 开态且带 base_revision：同事务内比对行版本，不等 → RevisionConflict（409 载荷＝
+          服务器现值全字段＋逐字段时间戳＋墓碑），且绝不写入、绝不产生修订快照；
+        - 开态写入顺带维护 activities.field_stamps_json（值真的变了才刷新，未变沿用原时间戳）；
+        - 关态（或旧客户端不带 base_revision）：比较、时间戳、新列写入全部跳过，
+          UPDATE/INSERT 语句与响应逐字节等于基线。"""
         payload = dict(payload)
-        fields = ('start_time', 'distance_m', 'duration_s', 'avg_hr', 'notes')
+        fields = ACTIVITY_EDITABLE_FIELDS
         if not any(key in payload for key in fields):
             raise ValueError('没有可更正的字段')
         if 'start_time' in payload and not str(payload.get('start_time') or '').strip():
             raise ValueError('开始时间不能为空')
         if 'notes' in payload:
             _check_notes(payload.get('notes'))
+        merge = self._merge_enabled(activity=True)
         with self.conn() as conn:
             row = conn.execute('SELECT * FROM activities WHERE user_id=? AND id=?', (uid, aid)).fetchone()
             if row is None:
                 return None
             if row['source'] != 'manual':
                 raise DeviceSourceError('设备记录（FIT/佳明导入）只读，不能手工更正')
+            # 乐观锁在「行可读、来源可更正」之后、软删判定之前：陈旧基线命中已删除行时同样进
+            # 409（墓碑随载荷呈现，前端据此走「删除保持删除」），与 gear 退役同一口径。
+            # 不带 base_revision 的旧客户端在此处直接落到原路径，行为零变化。
+            if merge and base_revision is not None and int(base_revision) != row['revision']:
+                raise RevisionConflict(self._conflict_payload(row, ACTIVITY_EDITABLE_FIELDS),
+                                       '该活动已被其他端更新，需要字段级合并')
             if row['deleted_at'] is not None:
                 return None
-            current = {key: row[key] for key in ('start_time', 'distance_m', 'duration_s', 'avg_hr', 'notes')}
+            current = {key: row[key] for key in fields}
             if 'start_time' in payload:
                 current['start_time'] = _normalize_start(payload['start_time'])
             for field in ('distance_m', 'duration_s', 'avg_hr'):
@@ -411,18 +577,48 @@ class RunningStore:
             if 'notes' in payload:
                 notes = payload['notes']
                 current['notes'] = notes if isinstance(notes, str) else None
-            # 更正留版本：改前快照旧值（含更正前版本号）
-            prior = {key: row[key] for key in ('start_time', 'distance_m', 'duration_s', 'avg_hr', 'notes', 'revision')}
+            # 更正留版本：改前快照旧值（含更正前版本号）——既有 activity_revisions 链原样复用，
+            # prior_json 结构不因本切片改变（关态逐字节一致，开态也不多一个键）。
+            prior = {key: row[key] for key in fields + ('revision',)}
+            now = datetime.now(timezone.utc).isoformat()
             conn.execute('INSERT INTO activity_revisions (activity_id,user_id,changed_at,prior_json) VALUES (?,?,?,?)',
-                         (aid, uid, datetime.now(timezone.utc).isoformat(), json.dumps(prior, ensure_ascii=False)))
-            conn.execute('UPDATE activities SET start_time=?,distance_m=?,duration_s=?,avg_hr=?,notes=?,revision=revision+1 WHERE user_id=? AND id=?',
-                         (current['start_time'], current['distance_m'], current['duration_s'], current['avg_hr'], current['notes'], uid, aid))
+                         (aid, uid, now, json.dumps(prior, ensure_ascii=False)))
+            sets = 'start_time=?,distance_m=?,duration_s=?,avg_hr=?,notes=?,revision=revision+1'
+            params = [current['start_time'], current['distance_m'], current['duration_s'],
+                      current['avg_hr'], current['notes']]
+            if merge:
+                # 字段级时间戳：值真的变了才刷新，未变的字段保留原时间戳（合并时才能判较新编辑者）。
+                # 数值列用 _field_changed 的容差判定——km↔m、分钟↔秒 往返换算的浮点噪声不算改过。
+                # 快照 changed_at 与时间戳同一个 now：历史与时间戳天然一致（可被测试对账）。
+                previous, _ = self._row_stamps(row, ACTIVITY_EDITABLE_FIELDS)
+                stamps = {key: (now if _field_changed(current[key], row[key]) else previous[key])
+                          for key in ACTIVITY_EDITABLE_FIELDS}
+                sets += ',field_stamps_json=?'
+                params.append(json.dumps(stamps, ensure_ascii=False))
+            conn.execute('UPDATE activities SET %s WHERE user_id=? AND id=?' % sets,
+                         params + [uid, aid])
             updated = conn.execute('SELECT * FROM activities WHERE user_id=? AND id=?', (uid, aid)).fetchone()
-        return dict(updated)
+        return public_activity(updated)
 
-    def soft_delete(self, uid, aid):
-        """本人任意来源活动可软删。True=已删；False=已删过；None=不存在/非本人。"""
+    def soft_delete(self, uid, aid, base_revision=None):
+        """本人任意来源活动可软删。True=已删；False=已删过；None=不存在/非本人。
+        C.3 开态：删除同样受乐观锁保护（陈旧基线 → 409 回传当前状态与墓碑，由人确认后再删，
+        破坏性操作不自动合并、不自动重试），成功删除 revision+1 使「删后再来的陈旧更正」必进
+        409 墓碑分支；关态：读列、UPDATE 语句与响应逐字节等于基线（不 bump revision）。"""
+        merge = self._merge_enabled(activity=True)
         with self.conn() as conn:
+            if merge:
+                row = conn.execute('SELECT * FROM activities WHERE user_id=? AND id=?', (uid, aid)).fetchone()
+                if row is None:
+                    return None
+                if row['deleted_at'] is not None:
+                    return False
+                if base_revision is not None and int(base_revision) != row['revision']:
+                    raise RevisionConflict(self._conflict_payload(row, ACTIVITY_EDITABLE_FIELDS),
+                                           '该活动已被其他端更新，删除需人工确认')
+                conn.execute('UPDATE activities SET deleted_at=?,revision=revision+1 WHERE user_id=? AND id=?',
+                             (datetime.now(timezone.utc).isoformat(), uid, aid))
+                return True
             row = conn.execute('SELECT deleted_at FROM activities WHERE user_id=? AND id=?', (uid, aid)).fetchone()
             if row is None:
                 return None
@@ -465,7 +661,7 @@ class RunningStore:
                                     params + [subtype, limit, offset]).fetchall()
         out = []
         for r in rows:
-            d = dict(r)
+            d = public_activity(r)
             if with_track_flags:
                 d['has_track'] = bool(d.get('has_track'))   # SQLite 0/1 → 严格布尔（API 序列化 true/false）
             out.append(d)
@@ -474,7 +670,7 @@ class RunningStore:
     def activity(self, uid, aid):
         with self.conn() as conn:
             row = conn.execute('SELECT * FROM activities WHERE user_id=? AND id=? AND deleted_at IS NULL', (uid,aid)).fetchone()
-        return dict(row) if row else None
+        return public_activity(row) if row else None
 
     # ---- 健康分片 health_shards（三连切片C）：additive 新表、仅本人、按日/指标 upsert ----
 
@@ -584,17 +780,20 @@ class RunningStore:
                 'axis': row['axis'], 'created_at': row['created_at']}
 
     def enrich_activity(self, uid, aid, subtype=None, laps=None, track_points=None,
-                        metric_samples=None, garmin_activity_id=None):
+                        metric_samples=None, garmin_activity_id=None, elevation_gain_m=None):
         """切片A（自动同步 FIT 补导入）：补全既有行，绝不覆盖已有值：
         - garmin_activity_id 给定且与行不匹配 → 不动（去重命中可能是模糊匹配/同 sha，不能乱补）；
         - subtype 仅当行现为 NULL（不覆盖、不推断）；
         - laps 仅当行无圈记录；track/metrics 仅当未存过；
+        - r25：elevation_gain_m 仅当行现为 NULL 才补——已非 NULL 的行（GPX 逐点累加算过爬升的、
+          手工填过的）一律不改写。0.0 是设备真值（`_clean_activity` 同款语义），照补不误，
+          故判定用 `is None`，绝不用真值判断。入参 None（缺测/关态）→ 什么都不写。
         - 任一补全发生 → source 标 'garmin_api'（行现为 FIT 支撑）。
         返回补全字段数（0＝无可补全）。仅本人未软删活动。"""
         from .track_map import MAX_TRACK_POINTS, MAX_METRIC_SAMPLES
         with self.conn() as conn:
             row = conn.execute(
-                'SELECT subtype, garmin_activity_id FROM activities '
+                'SELECT subtype, garmin_activity_id, elevation_gain_m FROM activities '
                 'WHERE user_id=? AND id=? AND deleted_at IS NULL', (uid, aid)).fetchone()
             if row is None:
                 return 0
@@ -605,6 +804,14 @@ class RunningStore:
                 conn.execute('UPDATE activities SET subtype=? WHERE user_id=? AND id=? AND subtype IS NULL',
                              (subtype, uid, aid))
                 enriched += 1
+            if elevation_gain_m is not None and row['elevation_gain_m'] is None:
+                gain = float(elevation_gain_m) if finite(elevation_gain_m) and elevation_gain_m >= 0 else None
+                if gain is not None:
+                    # 同一 NULL 守卫写进 WHERE：并发下两个补采同时命中也只有一方落值（幂等）。
+                    conn.execute('UPDATE activities SET elevation_gain_m=? '
+                                 'WHERE user_id=? AND id=? AND elevation_gain_m IS NULL',
+                                 (gain, uid, aid))
+                    enriched += 1
             has_laps = conn.execute('SELECT 1 FROM laps WHERE user_id=? AND activity_id=? LIMIT 1',
                                     (uid, aid)).fetchone()
             if not has_laps and laps:
@@ -941,42 +1148,85 @@ class RunningStore:
     def add_gear(self, uid, payload):
         fields = _gear_fields(payload, creating=True)
         now = datetime.now(timezone.utc).isoformat()
+        merge = self._merge_enabled(gear=True)
+        # 旗标开：新建即记录各字段时间戳（同一 now），供后续 409 字段级对账；旗标关：不写该列。
+        columns = 'user_id,name,brand_model,started_on,notes,max_distance_km,created_at'
+        values = [uid, fields['name'], fields['brand_model'], fields['started_on'], fields['notes'],
+                  fields['max_distance_km'], now]
+        if merge:
+            columns += ',field_stamps_json'
+            values.append(json.dumps({f: now for f in GEAR_EDITABLE_FIELDS}, ensure_ascii=False))
         with self.conn() as conn:
-            cur = conn.execute('INSERT INTO gear (user_id,name,brand_model,started_on,notes,max_distance_km,created_at) VALUES (?,?,?,?,?,?,?)',
-                               (uid, fields['name'], fields['brand_model'], fields['started_on'], fields['notes'], fields['max_distance_km'], now))
+            cur = conn.execute('INSERT INTO gear (%s) VALUES (%s)' % (columns, ','.join('?' * len(values))), values)
             row = conn.execute('SELECT * FROM gear WHERE user_id=? AND id=?', (uid, cur.lastrowid)).fetchone()
             gear = self._gear_with_stats(conn, uid, dict(row))
         return gear
 
-    def update_gear(self, uid, gid, payload):
-        if not any(key in payload for key in ('name', 'brand_model', 'started_on', 'notes', 'max_distance_km')):
+    def update_gear(self, uid, gid, payload, base_revision=None):
+        if not any(key in payload for key in GEAR_EDITABLE_FIELDS):
             raise ValueError('没有可更新的字段')
+        merge = self._merge_enabled(gear=True)
         with self.conn() as conn:
             row = conn.execute('SELECT * FROM gear WHERE user_id=? AND id=?', (uid, gid)).fetchone()
-            if row is None or row['deleted_at'] is not None:
+            if row is None:
                 return None
-            merged = {key: row[key] for key in ('name', 'brand_model', 'started_on', 'notes', 'max_distance_km')}
+            # 乐观锁（仅旗标开、且客户端带 base_revision 时启用，与 journal 同款）：同事务内比对
+            # 行版本，不等 → 409 且绝不写入。陈旧基线命中已退役行时同样进 409——墓碑随载荷呈现，
+            # 前端据此走「退役保持退役、绝不复活」；不带 base_revision 的旧客户端逐字节走原路径。
+            if merge and base_revision is not None and int(base_revision) != row['revision']:
+                raise RevisionConflict(self._conflict_payload(row, GEAR_EDITABLE_FIELDS, ('retired_on',)),
+                                       '该跑鞋已被其他端更新，需要字段级合并')
+            if row['deleted_at'] is not None:
+                return None
+            merged = {key: row[key] for key in GEAR_EDITABLE_FIELDS}
             merged.update({key: payload[key] for key in merged if key in payload})
             fields = _gear_fields(merged, creating=False)
-            conn.execute('UPDATE gear SET name=?,brand_model=?,started_on=?,notes=?,max_distance_km=? WHERE user_id=? AND id=?',
-                         (fields['name'], fields['brand_model'], fields['started_on'], fields['notes'], fields['max_distance_km'], uid, gid))
+            sets = 'name=?,brand_model=?,started_on=?,notes=?,max_distance_km=?'
+            params = [fields['name'], fields['brand_model'], fields['started_on'],
+                      fields['notes'], fields['max_distance_km']]
+            if merge:
+                # 字段级时间戳：值真的变了才刷新，未变的字段保留原时间戳（合并时才能判较新编辑者）。
+                # 比对用校验后的最终值与行内旧值（gear 无加密列，两侧皆明文，无密文误判问题）。
+                previous, _ = self._row_stamps(row, GEAR_EDITABLE_FIELDS)
+                now = datetime.now(timezone.utc).isoformat()
+                stamps = {key: (now if fields[key] != row[key] else previous[key])
+                          for key in GEAR_EDITABLE_FIELDS}
+                sets += ',revision=revision+1,field_stamps_json=?'
+                params.append(json.dumps(stamps, ensure_ascii=False))
+            conn.execute('UPDATE gear SET %s WHERE user_id=? AND id=?' % sets, params + [uid, gid])
             updated = conn.execute('SELECT * FROM gear WHERE user_id=? AND id=?', (uid, gid)).fetchone()
             gear = self._gear_with_stats(conn, uid, dict(updated))
         return gear
 
-    def retire_gear(self, uid, gid, retired_on=None):
-        """退役=软删可审计：行保留、retired_on/deleted_at 落痕；历史关联与里程仍可查。"""
+    def retire_gear(self, uid, gid, retired_on=None, base_revision=None):
+        """退役=软删可审计：行保留、retired_on/deleted_at 落痕；历史关联与里程仍可查。
+        旗标开时同样受乐观锁保护：陈旧基线 → 409 回传当前状态，由人确认后再退役
+        （破坏性操作不自动合并、不自动重试，与 journal 删除同一口径）；成功退役 revision+1。"""
         if retired_on is not None:
             retired_on = _check_date(retired_on, '退役日期')
+        merge = self._merge_enabled(gear=True)
         with self.conn() as conn:
-            row = conn.execute('SELECT deleted_at FROM gear WHERE user_id=? AND id=?', (uid, gid)).fetchone()
-            if row is None:
-                return None
-            if row['deleted_at'] is not None:
-                return False
-            now = datetime.now(timezone.utc)
-            conn.execute('UPDATE gear SET deleted_at=?,retired_on=? WHERE user_id=? AND id=?',
-                         (now.isoformat(), retired_on or now.date().isoformat(), uid, gid))
+            if merge:
+                row = conn.execute('SELECT * FROM gear WHERE user_id=? AND id=?', (uid, gid)).fetchone()
+                if row is None:
+                    return None
+                if row['deleted_at'] is not None:
+                    return False
+                if base_revision is not None and int(base_revision) != row['revision']:
+                    raise RevisionConflict(self._conflict_payload(row, GEAR_EDITABLE_FIELDS, ('retired_on',)),
+                                           '该跑鞋已被其他端更新，退役需人工确认')
+                now = datetime.now(timezone.utc)
+                conn.execute('UPDATE gear SET deleted_at=?,retired_on=?,revision=revision+1 WHERE user_id=? AND id=?',
+                             (now.isoformat(), retired_on or now.date().isoformat(), uid, gid))
+            else:
+                row = conn.execute('SELECT deleted_at FROM gear WHERE user_id=? AND id=?', (uid, gid)).fetchone()
+                if row is None:
+                    return None
+                if row['deleted_at'] is not None:
+                    return False
+                now = datetime.now(timezone.utc)
+                conn.execute('UPDATE gear SET deleted_at=?,retired_on=? WHERE user_id=? AND id=?',
+                             (now.isoformat(), retired_on or now.date().isoformat(), uid, gid))
             conn.execute('DELETE FROM gear_default WHERE user_id=? AND gear_id=?', (uid, gid))
         return True
 
@@ -1012,7 +1262,7 @@ class RunningStore:
         gear['evidence'] = dict(label='已导入活动内合计', unit='km', status='未核验',
                                 scope='本人全部未删除关联活动（手工与设备导入），缺距离活动不计入',
                                 window='全部历史（无时间窗截断）')
-        return gear
+        return self._gear_public(gear)
 
     def link_gear(self, uid, aid, gid):
         """每活动至多一双鞋：upsert 覆盖旧关联；活动/鞋任一非本人或已删 → None（404，不泄露存在性）。"""
@@ -1063,20 +1313,97 @@ class RunningStore:
 
     # ---- 训练日志 journal：按日期一条、revision 留版本、私密备注仅本人详情可见 ----
 
+    def _merge_enabled(self, gear=False, activity=False):
+        """旗标读取点（模块级变量由 running.register_running 从 env/config 同步）。
+        关＝旧行为逐字节零变化：不比 revision、不写 field_stamps_json。
+        C.2：gear 与 journal 各自独立旗标，合并/时间戳机制共用同一批 helper。
+        C.3：activities 同模式接入（第三张表、第三个独立旗标），仍是同一批 helper。"""
+        if activity:
+            return bool(ACTIVITY_FIELD_MERGE_ENABLED)
+        return bool(GEAR_FIELD_MERGE_ENABLED if gear else JOURNAL_FIELD_MERGE_ENABLED)
+
+    def _row_stamps(self, row, fields):
+        """通用「各字段最近更新时间戳」读取（journal/gear/activities 共用）：返回 (时间戳 dict, 来源标记)。
+        列值为 NULL/坏 JSON（历史行、或旗标开启前写入的行）时，按行级时间戳等价推导并标 'row'——
+        诚实声明这是近似值，不谎称字段级精确时间戳。行级时间戳的取列口径按表退化：
+        updated_at → created_at → imported_at（activities 只有 imported_at，它是该行的入库时刻；
+        gear 无 updated_at 列，退化为 created_at）。三张表互不重叠，journal/gear 取值逐值不变。"""
+        raw = row['field_stamps_json'] if 'field_stamps_json' in row.keys() else None
+        stamps = {}
+        if isinstance(raw, str) and raw.strip():
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                stamps = {f: parsed.get(f) for f in fields if isinstance(parsed.get(f), str)}
+        if len(stamps) == len(fields):
+            return stamps, 'field'
+        keys = row.keys()
+        fallback = next((row[c] for c in ('updated_at', 'created_at', 'imported_at')
+                         if c in keys and row[c]), None)
+        return {f: fallback for f in fields}, 'row'
+
+    def _journal_stamps(self, row):
+        return self._row_stamps(row, JOURNAL_EDITABLE_FIELDS)
+
+    def _conflict_payload(self, row, fields=None, extra_fields=()):
+        """409 响应内容（journal/gear/activities 共用）：服务器当前行全字段值 + 各字段更新时间戳 +
+        当前 revision + 删除/退役墓碑。private_notes 走本人详情口径（解密后回传），绝不回吐
+        密文；activities.notes 本就是明文自填备注（无加密列），同样只在 owner 自己的写路径上出现；
+        密文/内部列不外泄的契约由字段集合保证（activities 的可合并字段里没有加密字段）。
+        owner 隔离由外层 WHERE user_id 保证。extra_fields 只进 fields 呈现（如 gear 的
+        retired_on 墓碑字段），不参与字段级时间戳与合并判定。"""
+        fields = JOURNAL_EDITABLE_FIELDS if fields is None else tuple(fields)
+        stamps, source = self._row_stamps(row, fields)
+        values = {key: row[key] for key in fields}
+        if 'private_notes' in values:
+            values['private_notes'] = self._decrypt_if_needed(values['private_notes'])
+        for key in extra_fields:
+            values[key] = row[key]
+        return {'revision': row['revision'],
+                'fields': values,
+                'field_updated_at': stamps,
+                'stamp_source': source,
+                'deleted_at': row['deleted_at']}
+
+    @staticmethod
+    def _journal_public(row):
+        """对外行投影：剥离内部列 field_stamps_json（时间戳只在 409 冲突体里回传，
+        常规读路径响应键集与旧版逐字节一致）。"""
+        data = dict(row)
+        data.pop('field_stamps_json', None)
+        return data
+
+    def _gear_public(self, data):
+        """gear 对外行投影（C.2）：field_stamps_json 恒剥离；revision 是本切片新增列，
+        关态必须与基线响应键集逐字节一致 → 仅旗标开时暴露（新客户端据此发起乐观锁）。"""
+        data.pop('field_stamps_json', None)
+        if not self._merge_enabled(gear=True):
+            data.pop('revision', None)
+        return data
+
     def add_journal(self, uid, payload):
         entry_date = _check_date(payload.get('entry_date'), '日期')
         body = _check_journal_text(payload.get('body'), '训练记录', MAX_JOURNAL_BODY, required=True)
         private_notes = _check_journal_text(payload.get('private_notes'), '私密备注', MAX_NOTES, required=False)
         private_notes = self._encrypt_if_enabled(private_notes)
         now = datetime.now(timezone.utc).isoformat()
+        # 旗标开：新建即记录各字段时间戳（同一 now），供后续 409 字段级对账；旗标关：不写该列。
+        stamps = json.dumps({f: now for f in JOURNAL_EDITABLE_FIELDS}, ensure_ascii=False) if self._merge_enabled() else None
+        columns = 'user_id,entry_date,body,private_notes,created_at'
+        values = [uid, entry_date, body, private_notes, now]
+        if self._merge_enabled():
+            columns += ',field_stamps_json'
+            values.append(stamps)
         try:
             with self.conn() as conn:
-                cur = conn.execute('INSERT INTO journal (user_id,entry_date,body,private_notes,created_at) VALUES (?,?,?,?,?)',
-                                   (uid, entry_date, body, private_notes, now))
+                cur = conn.execute('INSERT INTO journal (%s) VALUES (%s)' % (columns, ','.join('?' * len(values))),
+                                   values)
                 row = conn.execute('SELECT * FROM journal WHERE user_id=? AND id=?', (uid, cur.lastrowid)).fetchone()
         except sqlite3.IntegrityError:
             raise JournalDateConflict('该日期已有日志；请先编辑或删除当日记录')
-        row = dict(row)
+        row = self._journal_public(row)
         row['private_notes'] = self._decrypt_if_needed(row['private_notes'])
         return row
 
@@ -1107,49 +1434,82 @@ class RunningStore:
             row = conn.execute('SELECT * FROM journal WHERE user_id=? AND id=? AND deleted_at IS NULL', (uid, jid)).fetchone()
         if row is None:
             return None
-        row = dict(row)
+        row = self._journal_public(row)
         row['private_notes'] = self._decrypt_if_needed(row['private_notes'])
         return row
 
-    def update_journal(self, uid, jid, payload):
+    def update_journal(self, uid, jid, payload, base_revision=None):
         if not any(key in payload for key in ('entry_date', 'body', 'private_notes')):
             raise ValueError('没有可更正的字段')
         with self.conn() as conn:
             row = conn.execute('SELECT * FROM journal WHERE user_id=? AND id=? AND deleted_at IS NULL', (uid, jid)).fetchone()
             if row is None:
                 return None
+            # 乐观锁（仅旗标开、且客户端带 base_revision 时启用）：同事务内比对行版本，
+            # 不一致 → 409 且绝不写入（含不产生 journal_revisions 快照）。不带 base_revision
+            # 的旧客户端在此处直接落到原路径，行为零变化。
+            merge = self._merge_enabled()
+            if merge and base_revision is not None and int(base_revision) != row['revision']:
+                raise JournalRevisionConflict(self._conflict_payload(row))
             current = {key: row[key] for key in ('entry_date', 'body', 'private_notes')}
+            # 变更判定必须用明文两侧：加密开启后同明文两次加密密文不同（Fernet 随机 IV），
+            # 比密文会把「未改的字段」误判为已改；比密文与新明文则会把「已改的字段」误判为未改。
+            old_plain = {'entry_date': row['entry_date'], 'body': row['body'],
+                         'private_notes': self._decrypt_if_needed(row['private_notes'])}
+            new_plain = dict(old_plain)
             if 'entry_date' in payload:
-                current['entry_date'] = _check_date(payload['entry_date'], '日期')
+                new_plain['entry_date'] = current['entry_date'] = _check_date(payload['entry_date'], '日期')
             if 'body' in payload:
-                current['body'] = _check_journal_text(payload['body'], '训练记录', MAX_JOURNAL_BODY, required=True)
+                new_plain['body'] = current['body'] = _check_journal_text(
+                    payload['body'], '训练记录', MAX_JOURNAL_BODY, required=True)
             if 'private_notes' in payload:
-                pn = _check_journal_text(payload['private_notes'], '私密备注', MAX_NOTES, required=False)
-                current['private_notes'] = self._encrypt_if_enabled(pn)
+                new_plain['private_notes'] = _check_journal_text(
+                    payload['private_notes'], '私密备注', MAX_NOTES, required=False)
+                current['private_notes'] = self._encrypt_if_enabled(new_plain['private_notes'])
             prior = {key: row[key] for key in ('entry_date', 'body', 'private_notes', 'revision')}
             # 快照契约：旗标开启时 prior_json 内的私密备注也必须是密文。历史明文行在
             # 旗标开启后的首次更正会被补加密后写入快照，避免「活行已加密、快照仍留明文」。
             prior['private_notes'] = self._encrypt_snapshot(prior['private_notes'])
             now = datetime.now(timezone.utc).isoformat()
+            sets = 'entry_date=?,body=?,private_notes=?,updated_at=?,revision=revision+1'
+            params = [current['entry_date'], current['body'], current['private_notes'], now]
+            if merge:
+                # 字段级时间戳：值真的变了才刷新，未变的字段保留原时间戳（合并时才能判较新编辑者）。
+                previous, _ = self._journal_stamps(row)
+                stamps = {key: (now if new_plain[key] != old_plain[key] else previous[key])
+                          for key in JOURNAL_EDITABLE_FIELDS}
+                sets += ',field_stamps_json=?'
+                params.append(json.dumps(stamps, ensure_ascii=False))
             try:
                 conn.execute('INSERT INTO journal_revisions (journal_id,user_id,changed_at,prior_json) VALUES (?,?,?,?)',
                              (jid, uid, now, json.dumps(prior, ensure_ascii=False)))
-                conn.execute('UPDATE journal SET entry_date=?,body=?,private_notes=?,updated_at=?,revision=revision+1 WHERE user_id=? AND id=?',
-                             (current['entry_date'], current['body'], current['private_notes'], now, uid, jid))
+                conn.execute('UPDATE journal SET %s WHERE user_id=? AND id=?' % sets,
+                             params + [uid, jid])
             except sqlite3.IntegrityError:
                 raise JournalDateConflict('目标日期已有日志；请先编辑或删除当日记录')
             updated = conn.execute('SELECT * FROM journal WHERE user_id=? AND id=?', (uid, jid)).fetchone()
-        updated = dict(updated)
+        updated = self._journal_public(updated)
         updated['private_notes'] = self._decrypt_if_needed(updated['private_notes'])
         return updated
 
-    def delete_journal(self, uid, jid):
+    def delete_journal(self, uid, jid, base_revision=None):
         with self.conn() as conn:
-            row = conn.execute('SELECT deleted_at FROM journal WHERE user_id=? AND id=?', (uid, jid)).fetchone()
-            if row is None:
-                return None
-            if row['deleted_at'] is not None:
-                return False
+            if self._merge_enabled():
+                row = conn.execute('SELECT * FROM journal WHERE user_id=? AND id=?', (uid, jid)).fetchone()
+                if row is None:
+                    return None
+                if row['deleted_at'] is not None:
+                    return False
+                # 删除同样受乐观锁保护：别的端已改过 → 409 回传当前状态，由人确认后再删
+                # （破坏性操作不自动合并、不自动重试）。
+                if base_revision is not None and int(base_revision) != row['revision']:
+                    raise JournalRevisionConflict(self._conflict_payload(row))
+            else:
+                row = conn.execute('SELECT deleted_at FROM journal WHERE user_id=? AND id=?', (uid, jid)).fetchone()
+                if row is None:
+                    return None
+                if row['deleted_at'] is not None:
+                    return False
             conn.execute('UPDATE journal SET deleted_at=? WHERE user_id=? AND id=?',
                          (datetime.now(timezone.utc).isoformat(), uid, jid))
         return True
@@ -1202,8 +1562,10 @@ class RunningStore:
 
 
 def public_journal(row):
-    """分享/导出专用投影：剥离私密备注。任何非本人详情路径必须经此函数。"""
-    return {key: value for key, value in dict(row).items() if key != 'private_notes'}
+    """分享/导出专用投影：剥离私密备注。任何非本人详情路径必须经此函数。
+    内部实现列（field_stamps_json）同样绝不外泄。"""
+    return {key: value for key, value in dict(row).items()
+            if key not in ('private_notes', 'field_stamps_json')}
 
 
 def _check_date(value, label):

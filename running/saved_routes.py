@@ -4,6 +4,7 @@
 取消收藏仅删快照，不影响源活动。不评分、不诊断、不外发。
 """
 from flask import Blueprint, current_app, g, jsonify, request
+from .module_settings import module_enabled
 
 ROUTE_EVIDENCE = '本人收藏轨迹快照 · 未核验'
 
@@ -15,7 +16,7 @@ def make_saved_routes_blueprint(store):
     def gate():
         if not getattr(g, 'current_user', None):
             return jsonify(error='请先登录'), 401
-        if not current_app.config['SAVED_ROUTES_ENABLED']:
+        if not module_enabled('track', 'SAVED_ROUTES_ENABLED'):
             return jsonify(error='收藏路线未开启'), 404
 
     def uid():

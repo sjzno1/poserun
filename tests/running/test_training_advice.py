@@ -515,7 +515,7 @@ def test_schema_neutral_v8_no_new_tables(env):
     c = _login(app, 'u1')
     assert c.get('/api/running/training-advice').status_code == 200
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         tables = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
     assert 'training_advice' not in tables and 'advice' not in tables

@@ -427,9 +427,9 @@ def test_collector_determinism(store):
 # ---------- schema v10：training_plan 表（additive、owner 隔离、软删、版本化） ----------
 
 def test_schema_v10_training_plan_table(store):
-    assert SCHEMA_VERSION == 15
+    assert SCHEMA_VERSION == 18
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         cols = {r[1] for r in conn.execute('PRAGMA table_info(training_plan)')}
         idx = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='training_plan'")}
@@ -453,7 +453,7 @@ def test_v9_to_v10_migration_additive(tmp_path):
         conn.execute('PRAGMA user_version = 9')
     again = RunningStore(db)   # v10 代码重开 v9 库：additive 补表，旧数据零丢失
     with again.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         assert conn.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='training_plan'"
         ).fetchone()[0] == 1
@@ -462,7 +462,7 @@ def test_v9_to_v10_migration_additive(tmp_path):
     assert len(again.activities(1)) == 1
     again2 = RunningStore(db)   # 幂等重跑
     with again2.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
 
 
 def test_rollback_to_v9_code_keeps_plan_data(tmp_path):
@@ -482,7 +482,7 @@ def test_rollback_to_v9_code_keeps_plan_data(tmp_path):
     assert cur['plan']['week_start'] == '2026-11-23'
     assert cur['plan']['volume_target_km'] == 10.0
     with again.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
 
 
 # ---------- store CRUD：版本/软删/确认/撤销/owner 隔离 ----------

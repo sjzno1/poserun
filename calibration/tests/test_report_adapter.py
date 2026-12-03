@@ -1,4 +1,3 @@
-import tempfile
 import json
 import sys
 import unittest
@@ -91,7 +90,7 @@ class ReportContractTests(unittest.TestCase):
         from docx import Document
         import fitz
         p = build_payload([frame()], expected_frames=2)
-        with TemporaryDirectory(dir=str(Path(tempfile.gettempdir()))) as folder:
+        with TemporaryDirectory(dir=str(Path.home()/'.poserun-scratch')) as folder:
             paths = export_reports(p, Path(folder)/'report')
             self.assertEqual(json.loads(Path(paths['json']).read_text()), p)
             self.assertIn('未知／未验证', Path(paths['html']).read_text())

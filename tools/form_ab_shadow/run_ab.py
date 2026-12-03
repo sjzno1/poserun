@@ -12,7 +12,7 @@
 计时包装 predict 记录逐帧延迟与原始关键点；行输出记录平滑后关键点与角度。
 预算仅在 harness 进程内放宽（一次性测量沙箱），绝不改仓库 config/生产预算。
 
-红线：零生产接触（不连生产实例）；本地 ultralytics CPU 推理；不读用户私密视频；
+红线：零生产接触（不连 192.168.1.24）；本地 ultralytics CPU 推理；不读用户私密视频；
       凭证不出本机。YOLO 走本机 CPU，与 6.4 oMLX 无关（oMLX 不能驱动 YOLO）；n/s=YOLO11-pose 档位，非 VLM。
 
 用法：

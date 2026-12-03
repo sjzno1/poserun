@@ -4,7 +4,8 @@ async function onAuthReady() {
   const controls = document.getElementById('moduleControls');
   const status = document.getElementById('moduleStatus');
   const labels = {share_card: '活动分享卡', export: '活动数据导出',
-                  nutrition: '补给与饮水卡', video_library: '入门动作视频库'};
+                  nutrition: '补给与饮水卡', video_library: '入门动作视频库',
+                  zones: '心率与配速区间', track: '活动轨迹', training_plan: '训练计划草案'};
   controls.replaceChildren();
   panel.hidden = true;
   try {

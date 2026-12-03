@@ -115,7 +115,7 @@ def main():
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(exist_ok=True)
-    scratch = Path(tempfile.gettempdir())
+    scratch = Path.home()/'.poserun-scratch'
     with tempfile.TemporaryDirectory(prefix='poserun-video-sandbox-', dir=scratch) as directory:
         sandbox = Path(directory)
         for file in ROOT.glob('*.py'):

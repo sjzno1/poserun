@@ -1,10 +1,13 @@
 """Running management extension. AGPL-3.0; no pose/model imports."""
 import os
+from jinja2 import Environment, FileSystemLoader
 from pathlib import Path
 from flask import request, abort, send_file
 from .running_store import RunningStore
-from .module_settings import ModulePreferences
+from .module_settings import ModulePreferences, module_enabled
+from .page_preferences import bind_page_preferences
 from . import running_store as _rs
+from . import track_import as _ti
 from .routes import make_blueprint
 
 # 删号硬删顺序：先引用侧、后被引用侧（PRAGMA foreign_key_list 全表 FK 图审计，
@@ -64,6 +67,39 @@ def register_running(app, data_dir='data', limiter=None):
     app.config.setdefault('NUTRITION_COMPATIBLE_SWAPS_ENABLED', os.environ.get('NUTRITION_COMPATIBLE_SWAPS_ENABLED') == '1')
     # 字段级加密：journal.private_notes 静态加密（复用 key_vault.py Fernet 信封），默认关＝零行为变化。
     app.config.setdefault('FIELD_ENCRYPTION_ENABLED', os.environ.get('FIELD_ENCRYPTION_ENABLED') == '1')
+    # C.1 字段级并发合并（journal 单表垂直切片）：默认关＝旧行为逐字节零变化
+    # （base_revision 忽略、409 分支不触发、不写 field_stamps_json、前端不合并）。
+    # 与字段加密同一手法：环境变量同步到 running_store 模块级变量，供实例方法调用时读取。
+    _rs.JOURNAL_FIELD_MERGE_ENABLED = app.config.setdefault(
+        'JOURNAL_FIELD_MERGE_ENABLED', os.environ.get('JOURNAL_FIELD_MERGE_ENABLED') == '1')
+    # C.2 字段级并发合并扩展至装备（gear 表）：默认关＝gear 端点逐字节零变化
+    # （base_revision 忽略、409 分支不触发、不写 gear 新列、前端不合并）。接线手法照 JOURNAL。
+    _rs.GEAR_FIELD_MERGE_ENABLED = app.config.setdefault(
+        'GEAR_FIELD_MERGE_ENABLED', os.environ.get('GEAR_FIELD_MERGE_ENABLED') == '1')
+    # C.3 字段级并发合并收尾至活动表（activities）：默认关＝活动端点逐字节零变化
+    # （base_revision 忽略、409 分支不触发、不写 activities.field_stamps_json、前端不合并）。
+    # 接线手法照 JOURNAL/GEAR：独立旗标、三表互不牵连；乐观锁基线复用既有 activities.revision。
+    _rs.ACTIVITY_FIELD_MERGE_ENABLED = app.config.setdefault(
+        'ACTIVITY_FIELD_MERGE_ENABLED', os.environ.get('ACTIVITY_FIELD_MERGE_ENABLED') == '1')
+    # r22 逐圈（laps）数据通路：FIT Lap 消息提取开关，独立旗标、默认关＝零行为变化
+    # （关态连 Lap 消息都不扫，parse_upload 调用序列与基线逐字相同）。
+    # 接线手法照 C 系列：env → config.setdefault → 模块级变量（单一事实来源）。
+    _ti.LAPS_IMPORT_ENABLED = app.config.setdefault(
+        'LAPS_IMPORT_ENABLED', os.environ.get('LAPS_IMPORT_ENABLED') == '1')
+    # r23 历史圈数补采：批量重下 FIT 补缺圈（独立旗标、默认关＝端点 404＋佳明页零节点，零行为变化）。
+    # 接线手法照 r20-r22：env → app.config.setdefault（关态既有路径一字不动）。
+    app.config.setdefault('LAP_BACKFILL_ENABLED', os.environ.get('LAP_BACKFILL_ENABLED') == '1')
+    # r27 逐圈「无位移圈」治理：LAP_HYGIENE_ENABLED 门控，默认关＝详情响应无 lap_hygiene 键、
+    # UI 零新增节点（关态逐字节零变化）。阈值默认 20m/200m，config 可覆盖。
+    app.config.setdefault('LAP_HYGIENE_ENABLED', os.environ.get('LAP_HYGIENE_ENABLED') == '1')
+    app.config.setdefault('LAP_HYGIENE_STATIONARY_MAX_M',
+                          float(os.environ.get('LAP_HYGIENE_STATIONARY_MAX_M', '20.0')))
+    app.config.setdefault('LAP_HYGIENE_SHORT_MAX_M',
+                          float(os.environ.get('LAP_HYGIENE_SHORT_MAX_M', '200.0')))
+    # r30 页面 owner 提示 cookie：PAGE_PREF_OWNER_HINT_ENABLED 门控，默认关＝不注册
+    # before/after_request 钩子，/api/* 全链路零 Set-Cookie（关态响应头与基线逐字节一致）。
+    # 开态 cookie 值改为不透明 HMAC 句柄（不可解出 user id），secure=True 恒定。
+    app.config.setdefault('PAGE_PREF_OWNER_HINT_ENABLED', os.environ.get('PAGE_PREF_OWNER_HINT_ENABLED') == '1')
     # 媒体根目录：默认指向应用内合成夹具目录（开发）；生产部署另行配置只读挂载真实素材。
     app.config.setdefault('VIDEO_LIBRARY_ROOT', os.environ.get('VIDEO_LIBRARY_ROOT') or
                           str(Path(__file__).resolve().parent / 'video_fixtures'))
@@ -122,13 +158,13 @@ def register_running(app, data_dir='data', limiter=None):
 
     @app.get('/activity-track')
     def activity_track_page():
-        if not app.config['TRACK_MAP_ENABLED']:
+        if not module_enabled('track'):
             abort(404)
         return send_file(Path(__file__).with_name('activity-track.html'))
 
     @app.get('/saved-routes')
     def saved_routes_page():
-        if not app.config['SAVED_ROUTES_ENABLED']:
+        if not module_enabled('track', 'SAVED_ROUTES_ENABLED'):
             abort(404)
         return send_file(Path(__file__).with_name('saved-routes.html'))
 
@@ -138,15 +174,17 @@ def register_running(app, data_dir='data', limiter=None):
             abort(404)
         return send_file(Path(__file__).with_name('load.html'))
 
+    pages = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True, keep_trailing_newline=True)
+
     @app.get('/activity-facets')
     def activity_facets_page():
         if not app.config['FACET_CHARTS_ENABLED']:
             abort(404)
-        return send_file(Path(__file__).with_name('activity-facets.html'))
+        return pages.get_template('activity-facets.html').render(show_link=module_enabled('track'))
 
     @app.get('/activity-zones')
     def activity_zones_page():
-        if not app.config['ZONES_ENABLED']:
+        if not module_enabled('zones'):
             abort(404)
         return send_file(Path(__file__).with_name('activity-zones.html'))
 
@@ -156,7 +194,7 @@ def register_running(app, data_dir='data', limiter=None):
         # C.2 急停：POSE_AI_DISABLED 优先于一切旗标（急停时入口不渲染＋路由拒绝）。
         if app.config['POSE_AI_DISABLED'] or not app.config['TRAINING_ADVICE_ENABLED']:
             abort(404)
-        return send_file(Path(__file__).with_name('training-advice.html'))
+        return pages.get_template('training-advice.html').render(show_link=module_enabled('zones'))
 
     @app.get('/videos')
     def videos_page():
@@ -207,6 +245,8 @@ def register_running(app, data_dir='data', limiter=None):
     dida_sync.setup(app, store, data_dir, limiter)
     auth = app.extensions.get('poserun_auth')
     if auth is not None:
+        if app.config.get('PAGE_PREF_OWNER_HINT_ENABLED'):
+            bind_page_preferences(app, auth)
         original_delete = auth.delete_user
 
         def delete_with_running(uid):

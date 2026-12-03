@@ -26,7 +26,7 @@ UTC = timezone.utc
 VIDEO_BYTES = b'\x00\x00\x00\x20ftypmp42' + bytes(range(256)) * 8   # 合成小视频夹具（非真实素材拷贝）
 MANIFEST = {
     'source_root': '/srv/poserun-video-library/示例素材',
-    'authorization': '自制/书面授权（示例授权说明，含肖像同意）',
+    'authorization': '自制/书面授权（用户2026-11-23确认，肖像同意）',
     'entries': [
         {'title': '马克操', 'category': '第一周期动作库/技术训练',
          'rel_path': '第一周期动作库/技术训练/马克操.mp4', 'format': 'mp4'},
@@ -158,10 +158,10 @@ def store(tmp_path):
 
 
 def test_schema_v12_video_asset_table(store):
-    assert SCHEMA_VERSION == 15
+    assert SCHEMA_VERSION == 18
     conn = sqlite3.connect(str(store.path))
     try:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert 'video_asset' in tables
         cols = {r[1] for r in conn.execute('PRAGMA table_info(video_asset)')}
@@ -185,7 +185,7 @@ def test_schema_v11_to_v12_additive_migration_and_rollback(tmp_path):
     conn.close()
     RunningStore(db)   # 当前代码重开 → 幂等迁移
     conn = sqlite3.connect(db)
-    assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+    assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
     tables_after = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert tables_before <= tables_after, '只增不删：不得 DROP 任何表'
     assert conn.execute('SELECT COUNT(*) FROM video_asset').fetchone()[0] == 1

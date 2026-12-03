@@ -203,7 +203,7 @@ class TestSensitiveRejection:
     def test_rejects_cn_phone(self):
         """PII: mainland China mobile numbers must be rejected."""
         spec = self._make_spec()
-        spec['info']['description'] = 'Call ' + '13' + '8' * 9 + ' for support'  # 合成号码夹具（不写死 11 位号串）
+        spec['info']['description'] = 'Call ' + '13' + '8' * 9 + ' for support'
         with pytest.raises(ValueError, match='sensitive content'):
             validate_spec(spec)
 

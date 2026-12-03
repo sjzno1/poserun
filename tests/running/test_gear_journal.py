@@ -425,7 +425,7 @@ def test_migration_v2_to_v4_idempotent_backup_and_fk(tmp_path):
     _make_v2_db(old)
     store = RunningStore(old)
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         assert conn.execute('PRAGMA foreign_keys').fetchone()[0] == 1
         row = conn.execute('SELECT * FROM activities').fetchone()
         assert row['distance_m'] == 5000 and row['notes'] == '旧备注' and row['file_sha256'] == 'sha-v2'
@@ -442,7 +442,7 @@ def test_migration_v2_to_v4_idempotent_backup_and_fk(tmp_path):
     # 幂等：重跑不增行、不重复备份
     store2 = RunningStore(old)
     with store2.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         assert conn.execute('SELECT COUNT(*) FROM activities').fetchone()[0] == 1
     assert sorted(p.name for p in old.parent.glob('*.bak-*')) == [old.name + '.bak-v2']
     # 升级后 gear/journal 可正常读写

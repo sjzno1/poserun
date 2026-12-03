@@ -1,6 +1,19 @@
-"""跑鞋＋训练日志路由（P2 第二切片）。GEAR_ENABLED 关闭时全部 404 回退。AGPL-3.0"""
+"""跑鞋＋训练日志路由（P2 第二切片）。GEAR_ENABLED 关闭时全部 404 回退。AGPL-3.0
+
+C.1 字段级并发合并（journal）：JOURNAL_FIELD_MERGE_ENABLED 默认关 → 带 base_revision 的请求
+体一律按旧行为忽略（不 409、不新增响应键），旧客户端逐字节零变化；开启后 PATCH/DELETE 的
+base_revision 参与乐观锁，冲突返回 409＋服务器当前行全字段值与各字段更新时间戳。
+
+C.2 同模式扩展至装备（gear）：GEAR_FIELD_MERGE_ENABLED 默认关（独立旗标，与 journal 互不
+牵连）→ gear 端点行为与基线逐字节一致；开启后 PATCH /gear/<id> 与 POST /gear/<id>/retire
+的 base_revision 参与乐观锁，冲突返回 409＋服务器现值全字段＋逐字段时间戳＋墓碑
+（retired_on 作为字段值、deleted_at 作为墓碑呈现）。协议字段剔除与非法基线 400 语义照
+journal 既有写法，parse_revision/409 组装共用同一批 helper。
+"""
 from flask import Blueprint, current_app, g, jsonify, request
-from .running_store import JournalDateConflict
+from . import running_store as _rs
+from .merge_protocol import conflict_response, parse_base_revision, strip_protocol_fields
+from .running_store import JournalDateConflict, JournalRevisionConflict, RevisionConflict
 
 GEAR_EVIDENCE = '已导入活动内合计 · 未核验'
 JOURNAL_EVIDENCE = '跑者自填 · 未核验'
@@ -22,6 +35,24 @@ def make_gear_blueprint(store):
     def json_body():
         data = request.get_json(silent=True)
         return data if isinstance(data, dict) else None
+
+    def merge_on():
+        # 单一事实来源 = running_store 模块级旗标（register_running 从 env/config 同步）。
+        return bool(_rs.JOURNAL_FIELD_MERGE_ENABLED)
+
+    def gear_merge_on():
+        # C.2 gear 独立旗标（journal 开不代表 gear 开，两表可分别灰度）。
+        return bool(_rs.GEAR_FIELD_MERGE_ENABLED)
+
+    def parse_revision(raw, present, on=None):
+        """解析乐观锁基线版本，返回 (revision 或 None, 400 响应 或 None)。
+        on=None 用 journal 旗标（C.1 既有调用点一字不动）；gear 调用点传 gear_merge_on。
+        旗标关 → 一律 (None, None)：整个键/参数被忽略，连非法值也不报错（旧客户端零变化）。
+        旗标开 → 非法值（null、bool、负数、非数字、非整数）按 400，绝不静默降级为无锁写。
+        C.3 起实现体在 running/merge_protocol.py（journal/gear/activities 单一实现源），
+        此处保留同名薄壳委托——旗标语义、文案与状态码逐字节不变。"""
+        active = merge_on() if on is None else on()
+        return parse_base_revision(raw, present, active)
 
     # ---- 跑鞋 ----
 
@@ -78,8 +109,18 @@ def make_gear_blueprint(store):
         data = json_body()
         if data is None:
             return jsonify(error='请求体无效'), 400
+        revision, bad = parse_revision(data.get('base_revision'), 'base_revision' in data,
+                                       on=gear_merge_on)
+        if bad is not None:
+            return bad
+        if gear_merge_on():
+            # base_revision 是协议字段，不进入 gear 可编辑字段集合（照 journal 既有剔除写法）。
+            data = strip_protocol_fields(data)
         try:
-            row = store.update_gear(uid(), gid, data)
+            row = store.update_gear(uid(), gid, data, base_revision=revision)
+        except RevisionConflict as exc:
+            # 409 + 服务器现值全字段 + 各字段更新时间戳 + 墓碑（同事务内读出，与拒绝写入一致）。
+            return conflict_response(exc)
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         if row is None:
@@ -89,8 +130,15 @@ def make_gear_blueprint(store):
     @bp.post('/gear/<int:gid>/retire')
     def gear_retire(gid):
         data = json_body() or {}
+        revision, bad = parse_revision(data.get('base_revision'), 'base_revision' in data,
+                                       on=gear_merge_on)
+        if bad is not None:
+            return bad
         try:
-            result = store.retire_gear(uid(), gid, data.get('retired_on'))
+            result = store.retire_gear(uid(), gid, data.get('retired_on'), base_revision=revision)
+        except RevisionConflict as exc:
+            # 破坏性操作：冲突不自动合并、不自动重试，409 载荷含墓碑供前端明示「退役保持退役」。
+            return conflict_response(exc)
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         if result is None:
@@ -168,8 +216,17 @@ def make_gear_blueprint(store):
         data = json_body()
         if data is None:
             return jsonify(error='请求体无效'), 400
+        revision, bad = parse_revision(data.get('base_revision'), 'base_revision' in data)
+        if bad is not None:
+            return bad
+        if merge_on():
+            # base_revision 是协议字段，不进入 journal 可编辑字段集合。
+            data = strip_protocol_fields(data)
         try:
-            row = store.update_journal(uid(), jid, data)
+            row = store.update_journal(uid(), jid, data, base_revision=revision)
+        except JournalRevisionConflict as exc:
+            # 409 + 服务器当前行全字段值 + 各字段更新时间戳（同事务内读出，与拒绝写入一致）。
+            return conflict_response(exc)
         except JournalDateConflict as exc:
             return jsonify(error=str(exc)), 409
         except ValueError as exc:
@@ -180,7 +237,22 @@ def make_gear_blueprint(store):
 
     @bp.delete('/journal/<int:jid>')
     def journal_delete(jid):
-        result = store.delete_journal(uid(), jid)
+        # DELETE 也支持乐观锁：优先 query 参数，其次 JSON 体（旧客户端两者都不带 → 零变化）。
+        if 'base_revision' in request.args:
+            raw, present = request.args.get('base_revision'), True
+        else:
+            body = json_body()
+            raw = body.get('base_revision') if isinstance(body, dict) else None
+            present = isinstance(body, dict) and 'base_revision' in body
+        revision, bad = parse_revision(raw, present)
+        if bad is not None:
+            return bad
+        try:
+            result = store.delete_journal(uid(), jid, base_revision=revision)
+        except JournalRevisionConflict as exc:
+            return conflict_response(exc)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
         if result is None:
             return jsonify(error='日志不存在'), 404
         if result is False:

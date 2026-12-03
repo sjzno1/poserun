@@ -21,6 +21,7 @@
 <p>澄明训练台 ／ 训练档案</p><h1>手工补录</h1>
 <p>补录忘记记录的跑步。手工记录为<strong>跑者自填，未核验</strong>，计入周报与总览；缺测不臆造配速。</p>
 <p role="status" id="manualStatus" aria-live="polite"></p>
+<p class="rm-evidence" id="manualSyncBanner" role="status" aria-live="polite" hidden></p>
 <section class="rm-panel">
 <h2 id="manualFormTitle">新增手工记录</h2>
 <form id="manualForm">
@@ -52,6 +53,7 @@
 </section>
 <a href="/weekly-report">查看周报</a> · <a href="/">返回总览</a>
 </main>
+<script src="/field-merge.js"></script>
 <script>
 (function () {
   'use strict';
@@ -85,12 +87,63 @@
       return get('year') + '-' + get('month') + '-' + get('day') + 'T' + get('hour') + ':' + get('minute');
     } catch (err) { return ''; }
   }
-  if (typeof module !== 'undefined' && module.exports) module.exports = { formatPace: formatPace, toZoneISO: toZoneISO, toLocalInput: toLocalInput };
+  // ---- C.3 字段级并发合并（journal/gear 同模式；机制本体在公共引擎 /field-merge.js，
+  // 此处只有 activities 的配置与薄壳，外加「存储单位 ↔ API 单位」适配层）。
+  // 合并永远工作在服务器字段名与存储单位上（409 载荷的 fields 键就是这套：start_time/
+  // distance_m/duration_s/avg_hr/notes）；表单与 API 用 km 与分钟，故读出/发送各换算一次，
+  // 两套口径只在这两个函数里转换——绝不把 distance_km 当成合并字段（那是平行实现）。
+  var ACTIVITY_MERGE_FIELDS = ['start_time', 'distance_m', 'duration_s', 'avg_hr', 'notes'];
+  var ACTIVITY_AUTO_RETRIES = 1;   // 与引擎 AUTO_RETRIES 同口径：自动重试仅一次，再冲突转人工
+  var ACTIVITY_FIELD_NAMES = {start_time: '开始时间', distance_m: '距离', duration_s: '时长',
+                              avg_hr: '平均心率', notes: '备注'};
+  function FM() {
+    var scope = (typeof globalThis !== 'undefined' ? globalThis : null);
+    return scope && scope.PosFieldMerge;
+  }
+  function revisionLabel(revision) { return '第 ' + (Number(revision) + 1) + ' 版'; }
+  function loadStamp(row) { return FM().loadStamp(row); }
+  function maxStamp(stamps) { return FM().maxStamp(ACTIVITY_MERGE_FIELDS, stamps); }
+  function mergeActivityFields(base, local, server) {
+    // 规则与 journal/gear 完全同口径（见引擎）：未改取服务器；单端改动保留该端；两端都改按
+    // 编辑时间取较新、平手取服务器；服务器墓碑（已删除）→ 不合并、不复活、交人工。
+    return FM().mergeFields(ACTIVITY_MERGE_FIELDS, base, local, server);
+  }
+  function submitWithActivityMerge(send, base, local, maxRetries) {
+    return FM().submitWithMerge(ACTIVITY_MERGE_FIELDS, send, base, local, maxRetries);
+  }
+  function syncBannerText(online, pending) { return FM().syncBannerText(online, pending); }
+  function mergeReportText(merge) { return FM().mergeReportText(merge, ACTIVITY_FIELD_NAMES); }
+  function activityFieldSnapshot(a) {
+    var snap = {};
+    ACTIVITY_MERGE_FIELDS.forEach(function (f) { snap[f] = normNum((a && a[f] !== undefined) ? a[f] : null); });
+    return snap;
+  }
+  function normNum(value) {
+    // 浮点噪声归一（mm/ms 级）：表单 km×1000 与服务器存值可能差 1e-12，不归一会把
+    // 「用户根本没碰的字段」误判为本端已改，字段级合并就会错判归属。非数值原样返回。
+    return (typeof value === 'number' && isFinite(value)) ? Math.round(value * 1000) / 1000 : value;
+  }
+  function activityApiBody(fields) {
+    // 存储单位（m/s）→ API 单位（km/分钟）。null/undefined 原样传（＝显式清空该字段）；
+    // base_revision 是协议字段，随体透传（服务端白名单映射不会把它写进活动行）。
+    var body = { start_time: fields.start_time, notes: fields.notes, avg_hr: fields.avg_hr };
+    body.distance_km = (fields.distance_m === null || fields.distance_m === undefined || fields.distance_m === '')
+      ? null : Number(fields.distance_m) / 1000;
+    body.duration_min = (fields.duration_s === null || fields.duration_s === undefined || fields.duration_s === '')
+      ? null : Number(fields.duration_s) / 60;
+    if (fields.base_revision !== null && fields.base_revision !== undefined) {
+      body.base_revision = fields.base_revision;
+    }
+    return body;
+  }
+  if (typeof module !== 'undefined' && module.exports) module.exports = { formatPace: formatPace, toZoneISO: toZoneISO, toLocalInput: toLocalInput, ACTIVITY_MERGE_FIELDS: ACTIVITY_MERGE_FIELDS, ACTIVITY_AUTO_RETRIES: ACTIVITY_AUTO_RETRIES, ACTIVITY_FIELD_NAMES: ACTIVITY_FIELD_NAMES, revisionLabel: revisionLabel, loadStamp: loadStamp, maxStamp: maxStamp, mergeActivityFields: mergeActivityFields, submitWithActivityMerge: submitWithActivityMerge, syncBannerText: syncBannerText, mergeReportText: mergeReportText, activityFieldSnapshot: activityFieldSnapshot, activityApiBody: activityApiBody, normNum: normNum };
   if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
   var $ = function (id) { return document.getElementById(id); };
   if (!$('manualForm')) return;
   var EVIDENCE = '手工记录 · 未核验';
   var editingId = null;
+  // C.3 合并态（仅 dashboard 广告 activity_field_merge_enabled=true 时启用；关＝下列不被调用）
+  var manualMergeEnabled = false, editingBase = null, localEditedAt = {}, pendingUnsynced = false;
   function status(text) { var el = $('manualStatus'); if (el) el.textContent = text || ''; }
   function api(path, options) {
     options = options || {};
@@ -140,7 +193,7 @@
       }
       actions.append(button('编辑', function () { startEdit(a); }),
         button('历史', function () { showHistory(a.id); }),
-        button('删除', function () { removeActivity(a.id); }, true));
+        button('删除', function () { removeActivity(a.id, a.revision); }, true));
       li.append(head, tag, note, actions);
       list.append(li);
     });
@@ -162,6 +215,8 @@
   }
   function resetForm() {
     editingId = null;
+    editingBase = null;
+    localEditedAt = {};
     $('manualForm').reset();
     $('manualFormTitle').textContent = '新增手工记录';
     $('manualSubmit').textContent = '保存';
@@ -170,12 +225,18 @@
   }
   function startEdit(a) {
     editingId = a.id;
+    if (manualMergeEnabled) {
+      // 捕获载入基线：服务器全字段快照＋行版本＋载入时点（行级时间戳），合并判定全靠它。
+      editingBase = {fields: activityFieldSnapshot(a), revision: a.revision, stamp: loadStamp(a)};
+      localEditedAt = {};
+    }
     $('manualStart').value = toLocalInput(a.start_time, $('manualZone').value);
     $('manualDistance').value = a.distance_m == null ? '' : String(parseFloat((a.distance_m / 1000).toFixed(3)));
     $('manualDuration').value = a.duration_s == null ? '' : String(parseFloat((a.duration_s / 60).toFixed(3)));
     $('manualHr').value = a.avg_hr == null ? '' : String(a.avg_hr);
     $('manualNotes').value = a.notes || '';
-    $('manualFormTitle').textContent = '更正手工记录 #' + a.id;
+    $('manualFormTitle').textContent = '更正手工记录 #' + a.id +
+      (manualMergeEnabled ? ' · 已载入 ' + revisionLabel(a.revision) : '');
     $('manualSubmit').textContent = '保存更正';
     $('manualCancel').hidden = false;
     $('manualPace').textContent = formatPace(a.distance_m, a.duration_s) ? '当前配速 ' + formatPace(a.distance_m, a.duration_s) + '（自填，未核验）' : '缺测：不臆造配速。';
@@ -204,10 +265,145 @@
       $('manualHistoryPanel').scrollIntoView();
     }).catch(function (e) { status(e.message); });
   }
-  function removeActivity(aid) {
+  function removeActivity(aid, revision) {
     if (!confirm('删除这条手工记录？将不再计入周报与总览（软删除，本版本不提供恢复入口）。')) return;
-    return api('/activities/' + aid, { method: 'DELETE' }).then(function () { status('已删除。'); return loadList(); })
-      .catch(function (e) { status(e.message); });
+    if (!manualMergeEnabled) {
+      return api('/activities/' + aid, { method: 'DELETE' }).then(function () { status('已删除。'); return loadList(); })
+        .catch(function (e) { status(e.message); });
+    }
+    // 旗标开：删除带已载入的行版本；冲突一律转人工（破坏性操作不自动合并、不自动重试）。
+    var query = (revision === null || revision === undefined) ? '' : '?base_revision=' + encodeURIComponent(revision);
+    return activityRaw(aid + query, { method: 'DELETE' }).then(function (result) {
+      if (result.ok) { pendingUnsynced = false; setManualBanner(''); return reloadWithStatus('已删除。'); }
+      if (result.status === 409) {
+        setManualBanner('该活动在别处已被更正（服务器现为 ' + revisionLabel((result.conflict || {}).revision || 0) +
+          '），删除未执行——删除保持删除的口径需先人工核对。列表已刷新为服务器最新版本。');
+        pendingUnsynced = true;
+        return reloadWithStatus('删除未生效：版本冲突，需人工确认。');
+      }
+      status((result.data && result.data.error) || '删除失败，请稍后重试。');
+      return null;
+    }).catch(function (e) {
+      pendingUnsynced = true;
+      setManualBanner(syncBannerText(false, true));
+      status(e.message || '网络不可用，删除未执行。');
+    });
+  }
+  // ---- C.3 字段级并发合并接线（仅 manualMergeEnabled 为 true 时启用；关＝下列不被调用，
+  // 旧路径逐字节不变）----
+  function activityRaw(aid, options) {
+    // 与 api() 同款鉴权头；差别：409/404 也回传结构化结果 {ok,status,conflict,data}，合并流程据此裁定
+    var headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+    var token = localStorage.getItem('poserun_token');
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    options = options || {};
+    options.headers = headers;
+    return fetch('/api/running/activities/' + aid, options).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (resp.status === 401) { location.href = '/'; throw new Error('请先登录'); }
+        return { ok: resp.ok, status: resp.status, data: data,
+                 conflict: resp.status === 409 ? data.conflict : null };
+      });
+    });
+  }
+  function setManualBanner(message) {
+    var banner = $('manualSyncBanner');
+    if (!banner) return;
+    if (message) { banner.textContent = message; banner.hidden = false; }
+    else { banner.textContent = ''; banner.hidden = true; }
+  }
+  function updateManualSyncBanner() {
+    if (!manualMergeEnabled) return;
+    if (!navigator.onLine) { pendingUnsynced = true; }
+    var text = syncBannerText(navigator.onLine, pendingUnsynced);
+    if (text) setManualBanner(text);
+  }
+  function enableActivityFieldMerge() {
+    manualMergeEnabled = true;
+    // 记录本端各字段最后一次编辑时刻（合并时判「谁较新」的唯一依据）。
+    [['manualStart', 'start_time'], ['manualDistance', 'distance_m'], ['manualDuration', 'duration_s'],
+     ['manualHr', 'avg_hr'], ['manualNotes', 'notes']].forEach(function (pair) {
+      var el = $(pair[0]);
+      if (el) el.addEventListener('input', function () { localEditedAt[pair[1]] = new Date().toISOString(); });
+      if (el) el.addEventListener('change', function () { localEditedAt[pair[1]] = new Date().toISOString(); });
+    });
+    // 时区下拉只改显示口径，不改服务器字段值；但它会改变 start_time 的换算结果 → 同样记为编辑。
+    var zone = $('manualZone');
+    if (zone) zone.addEventListener('change', function () { localEditedAt.start_time = new Date().toISOString(); });
+    window.addEventListener('online', function () { pendingUnsynced = false; updateManualSyncBanner(); });
+    window.addEventListener('offline', updateManualSyncBanner);
+  }
+  function readFullActivityFields() {
+    // 合并路径发送全字段完整值（存储单位）：表单留空＝显式清空，不再走「省略＝不改」的语义。
+    var start = toZoneISO($('manualStart').value, $('manualZone').value);
+    // 没碰过时间/时区就沿用载入值：datetime-local 往返换算出的字符串与服务器存的偏移写法
+    // 可能字面不同（同一时刻 +08:00 vs +00:00），逐字面 !== 会把未改的开始时间误报成
+    // 「本机编辑」，合并报告就骗人了。沿用原字面＝诚实的「本端没改」。
+    if (start && !localEditedAt.start_time && editingBase && editingBase.fields.start_time) {
+      start = editingBase.fields.start_time;
+    }
+    var distance = $('manualDistance').value, duration = $('manualDuration').value, hr = $('manualHr').value;
+    var notes = $('manualNotes').value.trim();
+    return { start_time: start || null,
+             distance_m: distance === '' ? null : normNum(Number(distance) * 1000),
+             duration_s: duration === '' ? null : normNum(Number(duration) * 60),
+             avg_hr: hr === '' ? null : Number(hr),
+             notes: notes || null };
+  }
+  function refreshActivityEditingBase() {
+    // 用服务器最新详情重建基线（含 revision）：字段级时间戳只增不减，载入行级时间戳作为新基线
+    // 时点，避免刷新后旧改动被误判为「别处已改」。
+    return api('/activities/' + editingId).then(function (data) {
+      var a = data.activity;
+      editingBase = {fields: activityFieldSnapshot(a), revision: a.revision, stamp: loadStamp(a)};
+      $('manualFormTitle').textContent = '更正手工记录 #' + a.id + ' · 已载入 ' + revisionLabel(a.revision) +
+        '（服务器已更新，请核对后再保存）';
+    }).catch(function () { return null; });
+  }
+  function reloadWithStatus(message) {
+    // 状态行必须在列表刷新之后写：loadList 收尾会清空状态行（基线既有行为，关态原样不动）。
+    // 开态要多解释一层「谁被合并/为何转人工」，不延后就看不见；刷新失败也要留住提示。
+    return loadList().then(function () { status(message); }, function () { status(message); });
+  }
+  function saveActivityWithFieldMerge(fields) {
+    var target = editingId;
+    var local = {fields: fields, editedAt: localEditedAt};
+    function send(body) {
+      return activityRaw(target, { method: 'PATCH', body: JSON.stringify(activityApiBody(body)) });
+    }
+    return submitWithActivityMerge(send, editingBase, local, ACTIVITY_AUTO_RETRIES).then(function (result) {
+      if (result.ok) {
+        pendingUnsynced = false;
+        setManualBanner('');
+        var report = mergeReportText(result.merge);
+        var suffix = result.retried ? '（检测到并发更正，字段级合并后自动重试 ' + result.retried + ' 次）' : '';
+        var message = '已更正（第 ' + ((result.data && result.data.revision) || 0) + ' 版）。' + suffix +
+          (report ? ' ' + report : '');
+        resetForm();
+        return reloadWithStatus(message);
+      }
+      if (result.status === 409) {
+        if (result.needsHuman === 'deleted') {
+          setManualBanner('该活动已在别处删除（删除保持删除，绝不自动复活）。你的更正仍保留在表单中，未被丢弃。');
+          pendingUnsynced = true;
+          return reloadWithStatus('更正未生效：该记录已删除。');
+        }
+        setManualBanner('字段级合并后仍冲突（自动重试仅 ' + ACTIVITY_AUTO_RETRIES + ' 次）。' +
+          '已重新载入服务器版本，请核对后再手动保存；你的更正保留在表单中，未被丢弃。');
+        status('更正未生效：版本冲突，需人工确认。');
+        pendingUnsynced = true;
+        return refreshActivityEditingBase();
+      }
+      pendingUnsynced = true;
+      updateManualSyncBanner();
+      status((result.data && result.data.error) || '保存失败，请稍后重试。');
+      return null;
+    }).catch(function (e) {
+      pendingUnsynced = true;
+      setManualBanner(syncBannerText(false, true));
+      status(e.message || '网络不可用，本地内容已保留。');
+      return null;
+    });
   }
   $('manualForm').addEventListener('submit', function (e) {
     e.preventDefault();
@@ -215,6 +411,14 @@
     if (!payload) { status('请填写开始时间。'); return; }
     var button = $('manualSubmit');
     button.disabled = true;
+    if (editingId && manualMergeEnabled) {
+      // C.3：编辑保存带已载入的行版本；409 → 字段级合并 → 自动重试 1 次 → 再冲突转人工。
+      // 合并路径发全字段完整值（表单留空＝显式清空），与 gear/journal 同一口径。
+      var fields = readFullActivityFields();
+      if (!fields.start_time) { status('请填写开始时间。'); button.disabled = false; return; }
+      saveActivityWithFieldMerge(fields).then(function () { button.disabled = false; });
+      return;
+    }
     var request = editingId
       ? api('/activities/' + editingId, { method: 'PATCH', body: JSON.stringify(payload) })
       : api('/activities', { method: 'POST', body: JSON.stringify(payload) });
@@ -234,7 +438,15 @@
     $('manualPace').textContent = pace ? '当前配速 ' + pace + '（自填，未核验）' : '缺测：不臆造配速。';
   }
   ['manualDistance', 'manualDuration'].forEach(function (id) { $(id).addEventListener('input', previewPace); });
-  window.onAuthReady = function () { loadList(); };
+  window.onAuthReady = function () {
+    loadList();
+    // C.3 activities 字段级并发合并：旗标开才启用乐观锁/合并重试/同步 banner
+    // （关＝页面行为与旧版逐字节一致，dashboard 也不广告该键）。
+    apiFetch('/api/running/dashboard?timezone=' + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'), { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d && d.activity_field_merge_enabled === true) enableActivityFieldMerge(); })
+      .catch(function () {});
+  };
 })();
 </script>
 <script src="/vendor/bootstrap-5.3.0/bootstrap.bundle.min.js"></script><script src="/common.js"></script><script src="/icons.js"></script></body></html>

@@ -70,7 +70,7 @@ def test_v13_upgrade_backup_and_process_restart(tmp_path, synthetic_fit):
 
     store = RunningStore(db)
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         assert tuple(conn.execute('SELECT * FROM activities').fetchone()) == legacy + (None,)
         assert conn.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
         assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
@@ -89,7 +89,7 @@ s = RunningStore(sys.argv[1])
 assert sorted((row['id'], row['subtype']) for row in s.activities(7)) == [(1, None), (int(sys.argv[2]), 'trail')]
 assert s.activities(8) == []
 with s.conn() as c:
-    assert c.execute('PRAGMA user_version').fetchone()[0] == 15
+    assert c.execute('PRAGMA user_version').fetchone()[0] == 18
     assert c.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
     assert c.execute('PRAGMA foreign_key_check').fetchall() == []
 ''', str(db), str(added['id'])], check=True)

@@ -282,7 +282,7 @@ def test_migration_v1_to_v4_idempotent_and_new_db(tmp_path):
     conn.close()
     store = RunningStore(old)
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         row = conn.execute('SELECT * FROM activities').fetchone()
         assert row['distance_m'] == 5000 and row['file_sha256'] == 'sha-old' and row['avg_hr'] == 150
         assert row['notes'] is None and row['deleted_at'] is None and row['revision'] == 0
@@ -295,12 +295,12 @@ def test_migration_v1_to_v4_idempotent_and_new_db(tmp_path):
     # 幂等：重复初始化不报错、版本不变、数据不变
     store2 = RunningStore(old)
     with store2.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         assert conn.execute('SELECT COUNT(*) FROM activities').fetchone()[0] == 1
     # 新库直接建为 v9
     fresh = RunningStore(tmp_path / 'fresh' / 'running.db')
     with fresh.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         columns = {r[1] for r in conn.execute('PRAGMA table_info(activities)')}
         assert {'notes', 'deleted_at', 'revision', 'elevation_gain_m'} <= columns
         assert conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='activity_revisions'").fetchone()

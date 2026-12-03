@@ -10,6 +10,7 @@ from urllib.parse import urlencode, urlsplit
 from flask import Blueprint, abort, g, jsonify, request, send_file
 from . import dida_client as remote
 from .key_vault import KeyVault
+from .module_settings import module_enabled
 
 TABLES = ('dida_state', 'dida_connection', 'dida_push')
 DDL = '''
@@ -45,6 +46,8 @@ def setup(app, store, data_dir, limiter):
 
     @app.get('/dida-sync')
     def dida_page():
+        if not module_enabled('training_plan', 'DIDA_SYNC_ENABLED'):
+            abort(404)
         response = send_file(Path(__file__).with_name('dida.html'))
         response.headers.update({'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
         return response
@@ -53,6 +56,8 @@ def setup(app, store, data_dir, limiter):
     def guard():
         if not getattr(g, 'current_user', None):
             abort(401)
+        if not module_enabled('training_plan', 'DIDA_SYNC_ENABLED'):
+            abort(404)
         if request.method == 'POST' and not request.is_json:
             abort(415)
 

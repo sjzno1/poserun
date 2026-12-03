@@ -22,6 +22,7 @@
 <p>澄明训练台 ／ 训练档案</p><h1>跑鞋装备</h1>
 <p>记录每双跑鞋的服役与里程。总里程为<strong>已导入活动内合计</strong>（本人全部未删除关联活动，缺距离活动不计入且标注），未核验；退役为软删除，历史可审计。</p>
 <p role="status" id="gearStatus" aria-live="polite"></p>
+<p class="rm-evidence" id="gearSyncBanner" role="status" aria-live="polite" hidden></p>
 <section class="rm-panel">
 <h2 id="gearFormTitle">新增跑鞋</h2>
 <form id="gearForm">
@@ -63,6 +64,7 @@
 </section>
 <a href="/journal">训练日志</a> · <a href="/weekly-report">查看周报</a> · <a href="/manual-entry">手工补录</a> · <a href="/">返回总览</a>
 </main>
+<script src="/field-merge.js"></script>
 <script>
 (function () {
   'use strict';
@@ -78,7 +80,29 @@
     if (totalKm >= maxKm) return '已达提示阈值 ' + fmtKm(maxKm) + '（仅提示，非诊断）';
     return '距提示阈值 ' + fmtKm(maxKm) + ' 还差 ' + fmtKm(maxKm - totalKm);
   }
-  if (typeof module !== 'undefined' && module.exports) module.exports = { fmtKm: fmtKm, mileageText: mileageText, thresholdHint: thresholdHint };
+  // ---- C.2 字段级并发合并（journal 同模式；机制本体在公共引擎 /field-merge.js，此处仅 gear 配置与薄壳）----
+  var GEAR_MERGE_FIELDS = ['name', 'brand_model', 'started_on', 'notes', 'max_distance_km'];
+  var GEAR_AUTO_RETRIES = 1;   // 与引擎 AUTO_RETRIES 同口径：自动重试仅一次，再冲突转人工
+  var GEAR_FIELD_NAMES = {name: '名称', brand_model: '品牌型号', started_on: '启用日期',
+                          notes: '备注', max_distance_km: '里程阈值'};
+  function FM() {
+    var scope = (typeof globalThis !== 'undefined' ? globalThis : null);
+    return scope && scope.PosFieldMerge;
+  }
+  function revisionLabel(revision) { return '第 ' + (Number(revision) + 1) + ' 版'; }
+  function loadStamp(row) { return FM().loadStamp(row); }
+  function maxStamp(stamps) { return FM().maxStamp(GEAR_MERGE_FIELDS, stamps); }
+  function mergeGearFields(base, local, server) {
+    // 规则与 journal 完全同口径（见引擎）：未改取服务器；单端改动保留该端；两端都改按编辑
+    // 时间取较新、平手取服务器；服务器墓碑（已退役）→ 不合并、不复活、交人工。
+    return FM().mergeFields(GEAR_MERGE_FIELDS, base, local, server);
+  }
+  function submitWithGearMerge(send, base, local, maxRetries) {
+    return FM().submitWithMerge(GEAR_MERGE_FIELDS, send, base, local, maxRetries);
+  }
+  function syncBannerText(online, pending) { return FM().syncBannerText(online, pending); }
+  function mergeReportText(merge) { return FM().mergeReportText(merge, GEAR_FIELD_NAMES); }
+  if (typeof module !== 'undefined' && module.exports) module.exports = { fmtKm: fmtKm, mileageText: mileageText, thresholdHint: thresholdHint, GEAR_MERGE_FIELDS: GEAR_MERGE_FIELDS, GEAR_AUTO_RETRIES: GEAR_AUTO_RETRIES, revisionLabel: revisionLabel, loadStamp: loadStamp, maxStamp: maxStamp, mergeGearFields: mergeGearFields, submitWithGearMerge: submitWithGearMerge, syncBannerText: syncBannerText, mergeReportText: mergeReportText };
   if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
   var $ = function (id) { return document.getElementById(id); };
   if (!$('gearForm')) return;
@@ -101,6 +125,12 @@
   }
   var SOURCE = { fit: 'FIT 导入 · 未核验', api: '佳明导入 · 未核验', manual: '手工记录 · 未核验', demo: '演示数据 · 非实测' };
   function fmtDate(iso) { return iso ? String(iso).slice(0, 10) : '未填'; }
+  // C.2 字段级并发合并状态（仅旗标开时启用；关时下列变量不被读取，旧路径一字不动）
+  var gearMergeEnabled = false;
+  var editingRevision = null;   // 已加载的服务器版本号
+  var editingBase = null;       // 载入时快照 {fields, revision, stamp}
+  var localEditedAt = {};       // 本端各字段最后一次编辑时间（内存，绝不落盘/不落 localStorage）
+  var pendingUnsynced = false;  // 上一次保存未落库（网络失败/冲突未解）
   function button(label, fn, danger) {
     var b = document.createElement('button');
     b.type = 'button'; b.textContent = label;
@@ -129,7 +159,7 @@
     if (!retired) {
       actions.append(button('编辑', function () { startEdit(g); }),
         button('设为默认', function () { setDefault(g.id); }),
-        button('退役', function () { retireGear(g.id); }, true));
+        button('退役', function () { retireGear(g.id, g.revision); }, true));
     }
     li.append(actions);
     return li;
@@ -211,19 +241,33 @@
   }
   function resetForm() {
     editingId = null;
+    editingRevision = null;
+    editingBase = null;
+    localEditedAt = {};
     $('gearForm').reset();
     $('gearFormTitle').textContent = '新增跑鞋';
     $('gearSubmit').textContent = '保存';
     $('gearCancel').hidden = true;
   }
+  function gearFieldSnapshot(g) {
+    var snap = {};
+    GEAR_MERGE_FIELDS.forEach(function (f) { snap[f] = g[f] === undefined ? null : g[f]; });
+    return snap;
+  }
   function startEdit(g) {
     editingId = g.id;
+    if (gearMergeEnabled) {
+      editingRevision = g.revision;
+      editingBase = {fields: gearFieldSnapshot(g), revision: g.revision, stamp: loadStamp(g)};
+      localEditedAt = {};
+    }
     $('gearName').value = g.name;
     $('gearBrand').value = g.brand_model || '';
     $('gearStarted').value = g.started_on || '';
     $('gearThreshold').value = g.max_distance_km == null ? '' : String(g.max_distance_km);
     $('gearNotes').value = g.notes || '';
-    $('gearFormTitle').textContent = '编辑跑鞋 #' + g.id;
+    $('gearFormTitle').textContent = '编辑跑鞋 #' + g.id +
+      (gearMergeEnabled ? ' · 已载入 ' + revisionLabel(g.revision) : '');
     $('gearSubmit').textContent = '保存更改';
     $('gearCancel').hidden = false;
     $('gearName').focus();
@@ -234,11 +278,30 @@
       .then(function () { status('已设为默认鞋。'); return loadGear(); })
       .catch(function (e) { status(e.message); });
   }
-  function retireGear(gid) {
+  function retireGear(gid, revision) {
     if (!confirm('退役这双跑鞋？软删除可审计：历史关联与里程保留，不再接受新关联。')) return;
-    return api('/gear/' + gid + '/retire', { method: 'POST', body: JSON.stringify({}) })
-      .then(function () { status('已退役，历史保留。'); return loadGear(); })
-      .catch(function (e) { status(e.message); });
+    if (!gearMergeEnabled) {
+      return api('/gear/' + gid + '/retire', { method: 'POST', body: JSON.stringify({}) })
+        .then(function () { status('已退役，历史保留。'); return loadGear(); })
+        .catch(function (e) { status(e.message); });
+    }
+    // 旗标开：退役带已载入基线版本；冲突一律转人工（破坏性操作不自动合并、不自动重试）
+    var body = (revision === null || revision === undefined) ? {} : { base_revision: revision };
+    return gearRaw(gid + '/retire', { method: 'POST', body: JSON.stringify(body) }).then(function (result) {
+      if (result.ok) { status('已退役（软删除：历史关联与里程可审计）。'); return loadGear(); }
+      if (result.status === 409) {
+        setGearBanner('该跑鞋在别处已被更新（服务器现为 ' + revisionLabel((result.conflict || {}).revision || 0) +
+          '），退役未执行——退役保持退役的口径需先人工核对。列表已刷新为服务器最新版本。');
+        status('退役未生效：版本冲突，需人工确认。');
+        return loadGear();
+      }
+      status((result.data && result.data.error) || '退役失败，请稍后重试。');
+      return null;
+    }).catch(function (e) {
+      pendingUnsynced = true;
+      setGearBanner(syncBannerText(false, true));
+      status(e.message || '网络不可用，退役未执行。');
+    });
   }
   function showDetail(gid) {
     return api('/gear/' + gid).then(function (data) {
@@ -264,12 +327,114 @@
       $('gearDetailPanel').scrollIntoView();
     }).catch(function (e) { status(e.message); });
   }
+  // ---- C.2 字段级并发合并接线（仅 gearMergeEnabled 为 true 时启用；关＝下列不被调用，旧路径逐字节不变）----
+  function gearRaw(path, options) {
+    // 与 api() 同款鉴权头；差别：409/404 也回传结构化结果（{ok, status, conflict, data}），合并流程据此裁定
+    var headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+    var token = localStorage.getItem('poserun_token');
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    options = options || {};
+    options.headers = headers;
+    return fetch('/api/running/gear/' + path, options).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (resp.status === 401) { location.href = '/'; throw new Error('请先登录'); }
+        return { ok: resp.ok, status: resp.status, data: data,
+                 conflict: resp.status === 409 ? data.conflict : null };
+      });
+    });
+  }
+  function setGearBanner(message) {
+    var banner = $('gearSyncBanner');
+    if (!banner) return;
+    if (message) { banner.textContent = message; banner.hidden = false; }
+    else { banner.textContent = ''; banner.hidden = true; }
+  }
+  function updateGearSyncBanner() {
+    if (!gearMergeEnabled) return;
+    var banner = $('gearSyncBanner');
+    if (!navigator.onLine) { pendingUnsynced = true; }
+    if (banner && !banner.textContent.trim()) { banner.textContent = ''; banner.hidden = true; }
+    var text = syncBannerText(navigator.onLine, pendingUnsynced);
+    if (text) setGearBanner(text);
+  }
+  function enableGearFieldMerge() {
+    gearMergeEnabled = true;
+    var pairs = [['gearName', 'name'], ['gearBrand', 'brand_model'], ['gearStarted', 'started_on'],
+                 ['gearThreshold', 'max_distance_km'], ['gearNotes', 'notes']];
+    pairs.forEach(function (pair) {
+      var el = $(pair[0]);
+      if (el) el.addEventListener('input', function () { localEditedAt[pair[1]] = new Date().toISOString(); });
+    });
+    window.addEventListener('online', function () { pendingUnsynced = false; updateGearSyncBanner(); });
+    window.addEventListener('offline', updateGearSyncBanner);
+  }
+  function readFullFormFields() {
+    // 合并路径发送全字段完整值：表单留空＝显式清空（null），不再走「省略＝不改」的部分更新语义
+    return { name: $('gearName').value.trim(),
+             brand_model: $('gearBrand').value.trim() || null,
+             started_on: $('gearStarted').value || null,
+             max_distance_km: $('gearThreshold').value === '' ? null : Number($('gearThreshold').value),
+             notes: $('gearNotes').value.trim() || null };
+  }
+  function refreshGearEditingBase() {
+    // 用服务器最新详情重建基线（含 revision 与逐字段时间戳）：字段级时间戳只增不减，
+    // 以 max(field_updated_at) 作为新载入基线时点，避免刷新后旧改动被误判为「别处已改」。
+    return api('/gear/' + editingId).then(function (g) {
+      editingRevision = g.revision;
+      editingBase = {fields: gearFieldSnapshot(g), revision: g.revision, stamp: loadStamp(g)};
+      $('gearFormTitle').textContent = '编辑跑鞋 #' + g.id + ' · 已载入 ' + revisionLabel(g.revision) +
+        '（服务器已更新，请核对后再保存）';
+    }).catch(function () { return null; });
+  }
+  function saveGearWithFieldMerge(fields) {
+    var target = editingId;
+    var local = {fields: fields, editedAt: localEditedAt};
+    function send(body) { return gearRaw(target, { method: 'PATCH', body: JSON.stringify(body) }); }
+    return submitWithGearMerge(send, editingBase, local, GEAR_AUTO_RETRIES).then(function (result) {
+      if (result.ok) {
+        pendingUnsynced = false;
+        setGearBanner('');
+        var report = mergeReportText(result.merge);
+        var suffix = result.retried ? '（检测到并发编辑，字段级合并后自动重试 ' + result.retried + ' 次）' : '';
+        status('已保存更改。' + suffix + (report ? ' ' + report : ''));
+        resetForm();
+        return loadGear();
+      }
+      if (result.status === 409) {
+        if (result.needsHuman === 'deleted') {
+          setGearBanner('该跑鞋已在别处退役（退役保持退役，绝不自动复活）。你的编辑仍保留在表单中，未被丢弃。');
+          status('保存未生效：该跑鞋已退役。');
+          pendingUnsynced = true;
+          return loadGear();
+        }
+        setGearBanner('字段级合并后仍冲突（自动重试仅 ' + GEAR_AUTO_RETRIES + ' 次）。' +
+          '已重新载入服务器版本，请核对后再手动保存；你的编辑保留在表单中，未被丢弃。');
+        status('保存未生效：版本冲突，需人工确认。');
+        pendingUnsynced = true;
+        return refreshGearEditingBase();
+      }
+      pendingUnsynced = true;
+      updateGearSyncBanner();
+      status((result.data && result.data.error) || '保存失败，请稍后重试。');
+      return null;
+    }).catch(function (e) {
+      pendingUnsynced = true;
+      setGearBanner(syncBannerText(false, true));
+      status(e.message || '网络不可用，本地内容已保留。');
+      return null;
+    });
+  }
   $('gearForm').addEventListener('submit', function (e) {
     e.preventDefault();
     var payload = readForm();
     if (!payload) { status('请填写跑鞋名称。'); return; }
     var submit = $('gearSubmit');
     submit.disabled = true;
+    if (editingId && gearMergeEnabled) {
+      // C.2：编辑保存带已载入 revision；409 → 字段级合并 → 自动重试一次 → 再冲突转人工
+      saveGearWithFieldMerge(readFullFormFields()).then(function () { submit.disabled = false; });
+      return;
+    }
     var request = editingId
       ? api('/gear/' + editingId, { method: 'PATCH', body: JSON.stringify(payload) })
       : api('/gear', { method: 'POST', body: JSON.stringify(payload) });
@@ -301,6 +466,11 @@
   $('gearDetailClose').addEventListener('click', function () { $('gearDetailPanel').hidden = true; });
   window.onAuthReady = function () {
     Promise.all([loadGear(), loadActivities()]).then(function () { status(''); }).catch(function (e) { status(e.message); });
+    // C.2 gear 字段级并发合并：旗标开才启用乐观锁/合并重试/同步 banner（关＝页面行为与旧版一致）
+    apiFetch('/api/running/dashboard?timezone=' + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'), { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d && d.gear_field_merge_enabled === true) enableGearFieldMerge(); })
+      .catch(function () {});
   };
 })();
 </script>

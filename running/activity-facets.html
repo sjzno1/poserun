@@ -15,7 +15,7 @@
 :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 @media(max-width:700px){.fc-summary{grid-template-columns:repeat(2,1fr)}.fc-facet h2{font-size:15px}}
 </style></head><body><script>window.PAGE='activity-facets';</script><main class="rm-main">
-<nav aria-label="页面导航"><a href="/">总览</a> · <a href="/activities.html">活动档案</a> · <a href="/activity-track" id="trackLink">活动轨迹</a></nav>
+<nav aria-label="页面导航"><a href="/">总览</a> · <a href="/activities.html">活动档案</a> · <a href="/activity-track" id="trackLink"{% if not show_link %} hidden{% endif %}>活动轨迹</a></nav>
 <h1>配速・心率・步频・海拔 分面图</h1>
 <p class="rm-evidence">本人导入逐点指标 · 未核验，不评分、不诊断。图表离线内联 SVG 渲染，无外部网络请求。</p>
 <p role="status" aria-live="polite" id="facetStatus"></p>

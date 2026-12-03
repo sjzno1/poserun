@@ -4,7 +4,8 @@ from contextlib import closing
 from flask import current_app, g
 
 FLAGS = {'share_card': 'SHARE_CARD_ENABLED', 'export': 'EXPORT_ENABLED',
-         'nutrition': 'NUTRITION_ENABLED', 'video_library': 'VIDEO_LIBRARY_ENABLED'}
+         'nutrition': 'NUTRITION_ENABLED', 'video_library': 'VIDEO_LIBRARY_ENABLED',
+         'zones': 'ZONES_ENABLED', 'track': 'TRACK_MAP_ENABLED', 'training_plan': 'TRAINING_PLAN_ENABLED'}
 
 
 class ModulePreferences:
@@ -30,13 +31,13 @@ class ModulePreferences:
             db.execute('DELETE FROM disabled_modules WHERE user_id=?', (uid,))
 
 
-def module_enabled(module):
-    if not current_app.config[FLAGS[module]]:
+def module_enabled(module, deployment_flag=None):
+    # Independently deployed companion features retain their own env ceiling.
+    if not current_app.config[deployment_flag or FLAGS[module]]:
         return False
-    user = getattr(g, 'current_user', None)
+    user = getattr(g, 'current_user', None) or getattr(g, 'page_owner', None)
     if user is None:
-        # 未登录上下文（API 路由由 auth 拦截器保护，不会到达此处；
-        # 页面路由已改用 env 旗标直接检查，不经过此函数）。
+        # Anonymous page shells expose no owner data; API auth is unchanged.
         return True
     if 'disabled_modules' not in g:
         g.disabled_modules = current_app.extensions['module_preferences'].disabled(user['id'])

@@ -208,10 +208,12 @@ def perform_sync(app, store, uid, vault, enforce=True, now=None, fit_download=Fa
     fit_results = None
     if fit_download and new_ids and row['mode'] != 'demo' and hasattr(api, 'download_activity_fit'):
         # 延迟导入：garmin_api_fit 依赖本模块（BudgetMeter 等），避免循环导入。
-        from .garmin_api_fit import import_api_fit
+        from .garmin_api_fit import elevation_backfill_on, import_api_fit
         flags = {'track': bool(app.config.get('TRACK_MAP_ENABLED', False)),
                  'facets': bool(app.config.get('FACET_CHARTS_ENABLED', False)),
-                 'zones': bool(app.config.get('ZONES_ENABLED', False))}
+                 'zones': bool(app.config.get('ZONES_ENABLED', False)),
+                 # r25：佳明 API 导入通路共用 LAP_BACKFILL_ENABLED 门取累计爬升（关态 False＝零变化）。
+                 'elevation': elevation_backfill_on(app)}
         fit_results = []
         for aid in new_ids:
             try:
@@ -226,7 +228,8 @@ def perform_sync(app, store, uid, vault, enforce=True, now=None, fit_download=Fa
                 fit_results.append({'activity_id': aid, 'status': 'failed'})
                 continue
             try:
-                status, _reason = import_api_fit(uid, raw, store, flags, garmin_activity_id=aid, enrich=True)
+                status, _reason = import_api_fit(uid, raw, store, flags, garmin_activity_id=aid,
+                                                 enrich=True)
             except Exception:
                 status = 'failed'
             fit_results.append({'activity_id': aid, 'status': status})

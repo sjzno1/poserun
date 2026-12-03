@@ -168,11 +168,8 @@ def test_fit_extracts_hr_cad_speed_with_x2():
 
 def test_fit_cadence_x2_real_sample():
     """真实 Garmin Fenix5 跑步 FIT（公开 fitparse 测试库）：cadence 原始为半步频，×2 落真实区间。"""
-    import os
     import pathlib
-    # 真实设备 FIT 夹具不随仓库分发；本地想跑就显式指路。
-    sample = pathlib.Path(os.environ.get(
-        'POSERUN_REAL_FIT_SAMPLE', 'fixtures/real-fenix5-run-cadence.fit'))
+    sample = pathlib.Path.home() / '.poserun-workdir/slice3-evidence/real-fenix5-run-cadence.fit'
     if not sample.exists():
         pytest.skip('real sample not staged')
     pts = extract_track_points('real.fit', sample.read_bytes())
@@ -307,9 +304,9 @@ def _import(client, filename, data):
 
 def test_schema_v8_and_metrics_table(tmp_path):
     store = RunningStore(tmp_path / 'r.db')
-    assert SCHEMA_VERSION == 15
+    assert SCHEMA_VERSION == 18
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
         cols = {r[1] for r in conn.execute('PRAGMA table_info(activity_metrics)')}
         assert {'user_id', 'activity_id', 'samples_json', 'sample_count', 'axis', 'created_at'} <= cols
 
@@ -332,7 +329,7 @@ def test_schema_v8_rollback_safe(tmp_path):
     got = store2.activity_metrics(uid, 1)
     assert got is not None and got['sample_count'] == 2
     with store2.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
 
 
 def test_import_persists_metrics_when_flag_on(env):

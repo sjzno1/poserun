@@ -18,6 +18,10 @@ POST 一条带 HMAC-SHA256 签名的 JSON 事件。
 - 最小字段：活动 id、owner、开始时间、来源、距离/时长/配速（库内权威值），
   不发 avg_hr 等非必需字段；不新造数据模型。
 - 幂等：event_id 由 (activity_id, imported_at) 派生，重复投递可被下游识别。
+- 投递头契约：同时携带 poseRun 自定义头（X-Poserun-Signature / X-Poserun-Event）
+  与 GitHub 标准头（X-Hub-Signature-256 / X-GitHub-Event），两组签名同值同算法
+  （hex HMAC-SHA256 of raw body）；GitHub 格式校验的下游（含 Hermes webhook 平台
+  github pin 路由）可原生验签与事件路由，自定义头保留，向后兼容零破坏。
 
 不引入新依赖：仅标准库 hmac/hashlib/ipaddress/http.client/threading。
 """
@@ -163,6 +167,10 @@ def _post_once(cfg, body, signature):
             'X-Poserun-Signature': 'sha256=' + signature,
             'X-Poserun-Event': EVENT_TYPE,
             'User-Agent': 'poserun-webhook/%d' % EVENT_SCHEMA,
+            # GitHub 标准头：与自定义头同值同算法，供 GitHub 格式校验的下游
+            # （含 Hermes webhook 平台 github pin 路由）原生验签与事件路由。
+            'X-Hub-Signature-256': 'sha256=' + signature,
+            'X-GitHub-Event': EVENT_TYPE,
         })
         resp = conn.getresponse()
         status = resp.status

@@ -1570,6 +1570,31 @@
         ]
       }
     },
+    "/api/running/garmin/lap-backfill": {
+      "post": {
+        "tags": [
+          "running"
+        ],
+        "operationId": "post_running_garmin_lap-backfill",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "400": {
+            "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/running/garmin/sync": {
       "post": {
         "tags": [

@@ -3,16 +3,31 @@
 证据契约：只返回摘要与圈汇总；坐标仅用于即时累加距离/海拔，算完即弃——
 本模块任何返回结构都不含 lat/lon，逐点轨迹属后续地图维度。
 GPX/TCX 用 stdlib xml.etree，不新增重依赖；FIT 沿用既有 fit_import。
+
+r22 断点修复（原文只有一句：FIT 走 fit_import）：FIT 分支过去恒为
+`return parse_fit(data), []`——laps 表、写入链、读 API 全在，唯独 FIT 不产圈，
+生产 laps=0。现在旗标 LAPS_IMPORT_ENABLED（默认关）开时改走
+`parse_fit_with_laps`，关时执行的调用序列与基线逐字相同（不扫 Lap 消息）。
+TCX/GPX 路径一字未动。
 """
 import hashlib
 import math
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
-from .fit_import import MAX_FIT_BYTES, parse_fit
+from .fit_import import MAX_FIT_BYTES, parse_fit, parse_fit_elevation, parse_fit_with_laps
 
 MAX_IMPORT_BYTES = MAX_FIT_BYTES
 _EARTH_R_M = 6371000.0
+
+# r22 旗标：单一事实来源＝本模块级变量（register_running 从 env/config 同步一次，
+# 照 r20/r21 的 running_store 模式）。关 → FIT 圈提取根本不发生；开 → FIT Lap 消息进 laps。
+LAPS_IMPORT_ENABLED = False
+
+
+def laps_import_on():
+    """请求线程与后台导入线程共用同一事实来源（zip 导入在线程里跑，不能依赖 current_app）。"""
+    return bool(LAPS_IMPORT_ENABLED)
 
 
 def _local(tag):
@@ -214,12 +229,25 @@ def parse_tcx(data):
     return summary, laps
 
 
-def parse_upload(filename, data):
+def parse_upload(filename, data, want_elevation=False):
     """扩展名优先、内容兜底分发：.fit → 既有 FIT 摘要；.gpx/.tcx → 轨迹摘要；
     未知扩展名嗅探 XML 内容（<gpx / <TrainingCenterDatabase）。
-    返回 (activity_dict, laps)。解析失败抛 ValueError（安全文案，不回显原始字节）。"""
+    返回 (activity_dict, laps)。解析失败抛 ValueError（安全文案，不回显原始字节）。
+
+    r22：FIT 分支在 LAPS_IMPORT_ENABLED 开时带上圈（键集与 TCX 对齐），
+    关时保持基线原样 `parse_fit(data), []`。
+    r25：`want_elevation=True`（缺省 False）让 FIT 摘要带上 `elevation_gain_m`。
+    该参数只有佳明 API FIT 补采通路在 LAP_BACKFILL_ENABLED 门内才会传 True——
+    本函数同时服务普通文件上传（routes.import_activity）与 ZIP 导入，
+    这两处一律走默认值，故关态执行的调用序列与基线逐字相同。
+    GPX 的海拔来自 `parse_gpx` 既有算法（本片不动），TCX 恒 None。
+    """
     name = (filename or '').lower()
     if name.endswith('.fit'):
+        if want_elevation and not laps_import_on():
+            return parse_fit_elevation(data)
+        if laps_import_on():
+            return parse_fit_with_laps(data, want_elevation=want_elevation)
         return parse_fit(data), []
     if name.endswith('.gpx'):
         return parse_gpx(data)
