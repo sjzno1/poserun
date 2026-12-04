@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from pose_analyzer import PoseAnalyzer, Landmark
+pytest.importorskip("docx")
 from report_generator import ReportGenerator
 from config import get_config
 

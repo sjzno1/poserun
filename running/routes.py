@@ -751,6 +751,10 @@ def make_blueprint(store):
         data['garmin_zip_import_enabled'] = current_app.config['GARMIN_ZIP_IMPORT_ENABLED']
         data['video_library_enabled'] = module_enabled('video_library')
         data['nutrition_enabled'] = module_enabled('nutrition')
+        # r31：健康分片能力键（additive，仅旗标开才追加＝关态 dashboard 响应逐字节不变）。
+        # 前端据此免发必然 404 的 /health-shards 读请求（关态卡片本就 hidden，零 DOM 变化）。
+        if current_app.config['GARMIN_HEALTH_SHARDS_ENABLED']:
+            data['health_shards_enabled'] = True
         # C.1 字段级并发合并：旗标开才追加键（关＝dashboard 响应与旧版逐字节一致，零行为变化）；
         # 前端据此决定是否带 base_revision、是否做 409 字段级合并与离线横幅。
         if _rs.JOURNAL_FIELD_MERGE_ENABLED:

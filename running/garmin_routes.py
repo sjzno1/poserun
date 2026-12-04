@@ -218,11 +218,7 @@ def make_garmin_blueprint(app, store, data_dir):
         if not parse_on:
             # 运维诚实提示：r22 解析旗标未开 → 补采下载了 FIT 但不会写入圈（两片旗标互相独立）。
             notice += '（注意：逐圈解析开关 LAPS_IMPORT_ENABLED 未开，本次不会写入圈数）'
-        return jsonify(scanned=result['scanned'], backfilled=result['backfilled'],
-                       skipped=result['skipped'], failed=result['failed'],
-                       remaining=result['remaining'], budget_hit=result['budget_hit'],
-                       connection_expired=result['connection_expired'],
-                       laps_parse_enabled=parse_on, notice=notice)
+        return jsonify(**result, laps_parse_enabled=parse_on, notice=notice)
 
     @bp.get('/auto-sync')
     def auto_sync_get():

@@ -21,8 +21,17 @@ def test_p2_navigation(tmp_path):
     try:
         with sync_playwright() as p:
             browser=p.chromium.launch(channel='chrome'); ctx=browser.new_context()
-            ctx.route('**/*',lambda r:r.continue_() if urlsplit(r.request.url).netloc==urlsplit(base).netloc else r.abort())
+            local_api_calls=[]   # r31：本地 /api/running 请求序列（断言免发必然 404）
+            def _route(r):
+                if urlsplit(r.request.url).netloc==urlsplit(base).netloc:
+                    if r.request.url.startswith(base+'/api/running'):
+                        local_api_calls.append(r.request.url)
+                    r.continue_()
+                else:
+                    r.abort()
+            ctx.route('**/*',_route)
             page=ctx.new_page(); page.goto(base+'/settings.html'); page.locator('#loginUsername').fill('browser_p2'); page.locator('#loginPassword').fill('Test-Run-89!'); page.locator('#loginBtn').click()
+            page.locator('#authOverlay').wait_for(state='hidden', timeout=15000)
             for label in ('心率与配速区间','活动轨迹','训练计划草案'):
                 box=page.get_by_role('checkbox',name=label); expect(box).to_be_checked()
                 with page.expect_response(lambda r:'/modules/' in r.url and r.request.method=='PUT') as saved:
@@ -32,6 +41,9 @@ def test_p2_navigation(tmp_path):
                 assert page.goto(base+path).status==404
             with page.expect_response(lambda r:'/api/running/dashboard' in r.url): page.goto(base+'/')
             for ident in ('trackEntry','zonesEntry'): expect(page.locator('#'+ident)).to_be_hidden()
+            # r31 关态：总览页不产生未启用模块的必然 404 请求（load/training-advice/videos/nutrition/health-shards）
+            for ep in ('/api/running/load','/api/running/training-advice','/api/running/videos','/api/running/nutrition','/api/running/health-shards'):
+                assert not any(u.startswith(base+ep) for u in local_api_calls), (ep, local_api_calls)
             page.goto(base+'/settings.html')
             for label in ('心率与配速区间','活动轨迹','训练计划草案'): expect(page.get_by_role('checkbox',name=label)).not_to_be_checked()
             browser.close()

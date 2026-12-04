@@ -96,6 +96,7 @@ function loadRunning(healthResponse) {
 
 test('vm：旗标关（读 API 404）＝卡片保持隐藏', async () => {
   const { els, sandbox } = loadRunning({ error: '健康分片未开启' });
+  sandbox.rmSetModules({ health_shards_enabled: true });   // r31：旗标开＝请求照发（门控放行）
   await sandbox.rmHealthCard();
   assert.equal(els.healthCard.hidden, true, '404 时卡片隐藏');
   assert.equal(els.healthGrid.children.length, 0, '无指标渲染');
@@ -103,6 +104,7 @@ test('vm：旗标关（读 API 404）＝卡片保持隐藏', async () => {
 
 test('vm：无数据＝卡片保持隐藏', async () => {
   const { els, sandbox } = loadRunning({ days: [], shards: {}, metric_labels: {} });
+  sandbox.rmSetModules({ health_shards_enabled: true });   // r31：旗标开＝请求照发（门控放行）
   await sandbox.rmHealthCard();
   assert.equal(els.healthCard.hidden, true, '无数据时卡片隐藏');
 });
@@ -117,6 +119,7 @@ test('vm：有数据＝卡片显示＋渲染存在的指标（缺失不渲染）
     metric_labels: { sleep: '睡眠', stress: '压力', body_battery: 'Body Battery', hrv: 'HRV' },
   };
   const { els, sandbox } = loadRunning(resp);
+  sandbox.rmSetModules({ health_shards_enabled: true });   // r31：旗标开＝请求照发（门控放行）
   await sandbox.rmHealthCard();
   assert.equal(els.healthCard.hidden, false, '有数据时卡片显示');
   assert.equal(els.healthDate.textContent, '2026-11-20', '显示最近日期');

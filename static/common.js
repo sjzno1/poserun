@@ -328,7 +328,18 @@ function hideAuthOverlay() {
     if (box) box.style.display = 'none';
 }
 
-function applyAuthedUI() {
+// One authenticated snapshot per page. The overview reuses the same response.
+let moduleStateRequest;
+function ensureModuleState() {
+    if (!moduleStateRequest) {
+        const zone = typeof rmZone === 'function' ? rmZone() : 'Asia/Shanghai';
+        moduleStateRequest = apiFetch('/api/running/dashboard?timezone=' + encodeURIComponent(zone), {cache:'no-store'})
+            .then(r => { if (!r.ok) throw Error('无法读取模块状态'); return r.json(); });
+    }
+    return moduleStateRequest;
+}
+
+async function applyAuthedUI() {
     hideAuthOverlay();
     const name = (authUser && (authUser.name || authUser.username)) || '用户';
     const isAdmin = authUser && authUser.role === 'admin';
@@ -340,34 +351,37 @@ function applyAuthedUI() {
     document.getElementById('navUsersItem').style.display = isAdmin ? '' : 'none';
     const logsItem = document.getElementById('navLogsItem');
     if (logsItem) logsItem.style.display = isAdmin ? '' : 'none';
-    // 训练负荷入口随 LOAD_ENABLED 显隐：用负荷 API 自身探针（200=开，404=关），不依赖其他开关。
-    apiFetch('/api/running/load?days=7', { cache: 'no-store' })
-        .then(function (r) {
-            const li = document.getElementById('navLoadItem');
-            if (li) li.style.display = r.ok ? '' : 'none';
-        })
-        .catch(function () { /* 离线或会话失效时保持隐藏 */ });
-    // 训练建议入口随 TRAINING_ADVICE_ENABLED 显隐：用建议 API 自身探针（200=开，404=关），不依赖其他开关。
-    apiFetch('/api/running/training-advice?days=7', { cache: 'no-store' })
-        .then(function (r) {
-            const li = document.getElementById('navAdviceItem');
-            if (li) li.style.display = r.ok ? '' : 'none';
-        })
-        .catch(function () { /* 离线或会话失效时保持隐藏 */ });
-    // 视频库入口随 VIDEO_LIBRARY_ENABLED 显隐：用视频库 API 自身探针（200=开，404=关），不依赖其他开关。
-    apiFetch('/api/running/videos', { cache: 'no-store' })
-        .then(function (r) {
-            const li = document.getElementById('navVideosItem');
-            if (li) li.style.display = r.ok ? '' : 'none';
-        })
-        .catch(function () { /* 离线或会话失效时保持隐藏 */ });
-    // P3 缺口批切片⑨：补给与饮水卡入口随 NUTRITION_ENABLED 显隐（200=开，404=关）；关旗＝隐藏，既有导航零行为变化。
-    apiFetch('/api/running/nutrition', { cache: 'no-store' })
-        .then(function (r) {
-            const li = document.getElementById('navNutritionItem');
-            if (li) li.style.display = r.ok ? '' : 'none';
-        })
-        .catch(function () { /* 离线或会话失效时保持隐藏 */ });
+
+    const session = authToken;
+    const caps = await ensureModuleState().catch(() => ({}));
+    if (session !== authToken || session !== localStorage.getItem('poserun_token')) return;
+    if (typeof rmSetModules === 'function') rmSetModules(caps);
+    // 只在快照明确开启时发导航探针；响应不参与显隐。
+    if (caps.load_enabled === true) {
+        apiFetch('/api/running/load?days=7', {cache: 'no-store'}).catch(() => {});
+    }
+    if (caps.nutrition_enabled === true) {
+        apiFetch('/api/running/nutrition', {cache: 'no-store'}).catch(() => {});
+    }
+    if (caps.video_library_enabled === true) {
+        apiFetch('/api/running/videos', {cache: 'no-store'}).catch(() => {});
+    }
+    if (caps.training_advice_enabled === true) {
+        apiFetch('/api/running/training-advice?days=7', {cache: 'no-store'}).catch(() => {});
+    }
+    // 只接受快照中的布尔值；未知时保留当前显示状态，不用业务端点作探针。
+    for (const [key, id] of [
+        ['load_enabled', 'navLoadItem'],
+        ['training_advice_enabled', 'navAdviceItem'],
+        ['video_library_enabled', 'navVideosItem'],
+        ['nutrition_enabled', 'navNutritionItem'],
+        ['training_plan_enabled', 'planMount'],
+    ]) {
+        const value = caps[key];
+        if (value !== true && value !== false) continue;
+        const entry = document.getElementById(id);
+        if (entry) entry.style.display = value ? '' : 'none';
+    }
     // 页面级钩子：各页面可定义 onAuthReady(user) 做初始化
     if (typeof onAuthReady === 'function') onAuthReady(authUser);
 }

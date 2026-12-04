@@ -59,13 +59,9 @@ def test_ai_killswitch_browser(tmp_path):
                                         ignore_default_args=['--disable-back-forward-cache'])
             ctx = browser.new_context(viewport={'width': 390, 'height': 844})
 
-            def _route(r):
-                if urlsplit(r.request.url).netloc == urlsplit(base).netloc:
-                    r.continue_()
-                else:
-                    r.abort()
-            ctx.route('**/*', _route)
             page = ctx.new_page()
+
+            local_api_calls = []   # r31：本地 /api/running 请求序列（断言免发必然 404）
 
             def login():
                 page.locator('#loginUsername').fill('kill_a')
@@ -73,6 +69,16 @@ def test_ai_killswitch_browser(tmp_path):
                 with page.expect_navigation(wait_until='load'):
                     page.locator('#loginBtn').click()
                 page.locator('#authOverlay').wait_for(state='hidden', timeout=15000)
+
+            def route(r):
+                if urlsplit(r.request.url).netloc == urlsplit(base).netloc:
+                    if r.request.url.startswith(base + '/api/running'):
+                        local_api_calls.append(r.request.url)
+                    r.continue_()
+                else:
+                    r.abort()
+
+            ctx.route('**/*', route)
 
             # ---- 1. 急停开＋旗标开：API/页面 404，导航与总览入口隐藏 ----
             app.config['POSE_AI_DISABLED'] = True
@@ -89,6 +95,8 @@ def test_ai_killswitch_browser(tmp_path):
             page.locator('#adviceEntry').wait_for(state='hidden', timeout=15000)
             assert page.evaluate(
                 "() => document.getElementById('adviceEntry').hidden") is True
+            # r31 关态（急停）：总览页不产生 /api/running/training-advice 请求（必然 404 不再发生）
+            assert not any('/training-advice' in u for u in local_api_calls), local_api_calls
             # 路由拒绝：直接访问页面 404
             resp = page.goto(base + '/training-advice')
             assert resp.status == 404
@@ -106,6 +114,8 @@ def test_ai_killswitch_browser(tmp_path):
                 "() => { const li = document.getElementById('navAdviceItem'); "
                 "return li && getComputedStyle(li).display !== 'none'; }",
                 timeout=15000)
+            # r31 开态（急停解除）：模块启用＝/api/running/training-advice 请求照发（功能面不回归）
+            assert any('/training-advice' in u for u in local_api_calls), local_api_calls
             # 总览入口：dashboard training_advice_enabled=True → adviceEntry 恢复
             # （rmDashboard 异步：dashboard 拉取＋adviceEntry 更新，等其完成）
             page.wait_for_function(

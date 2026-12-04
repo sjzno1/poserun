@@ -2,10 +2,12 @@
 import json
 import sys
 import unittest
+import pytest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from measurement_safety import safe_metrics, strict_values, finite
+pytest.importorskip("docx")
 from report_generator import ReportGenerator
 from history import HistoryStore
 from training_link import build_training_session, recommend_drills, track_progress

@@ -95,8 +95,12 @@ def test_nutrition_isolation_browser(tmp_path):
             ctx = browser.new_context(viewport={'width': 390, 'height': 844})
             externals = []
 
+            local_api_calls = []   # r31：本地 /api/running 请求序列（断言免发必然 404）
+
             def route(r):
                 if urlsplit(r.request.url).netloc == urlsplit(base).netloc:
+                    if r.request.url.startswith(base + '/api/running'):
+                        local_api_calls.append(r.request.url)
                     r.continue_()
                 else:
                     externals.append(r.request.url)
@@ -122,6 +126,8 @@ def test_nutrition_isolation_browser(tmp_path):
             assert resp.status == 200
             login('nutrition_a')
             wait_panel()
+            # r31 开态：模块启用＝/api/running/nutrition 请求照发（功能面不回归）
+            assert any(u.startswith(base + '/api/running/nutrition') for u in local_api_calls), local_api_calls
             # 导航入口可见（旗标开）
             assert page.evaluate(
                 "() => getComputedStyle(document.getElementById('navNutritionItem')).display"
@@ -210,11 +216,14 @@ def test_nutrition_isolation_browser(tmp_path):
             # ---- 旗标关：页面 404、API 404、导航隐藏、其他功能不受影响 ----
             with page.expect_navigation(wait_until='load'):
                 page.locator('#navLogoutBtn').evaluate('(e)=>e.click()')
+            snapshot = len(local_api_calls)
             app.config['NUTRITION_ENABLED'] = False
             page.goto(base + '/training.html')
             login('nutrition_a')
             resp = page.goto(base + '/nutrition')
             assert resp.status == 404, '旗标关＝页面 404'
+            # r31 关态：页面访问不产生 /api/running/nutrition 请求（必然 404 不再发生）
+            assert not any(u.startswith(base + '/api/running/nutrition') for u in local_api_calls[snapshot:]), local_api_calls[snapshot:]
             s, j, _ = http_json(base, '/api/auth/login', method='POST',
                                 body={'username': 'nutrition_a', 'password': PASSWORD})
             assert s == 200, j

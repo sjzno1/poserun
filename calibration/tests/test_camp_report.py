@@ -11,7 +11,10 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import pytest
+pytest.importorskip("fitz")
 import fitz
+pytest.importorskip("docx")
 from docx import Document
 from PIL import Image
 

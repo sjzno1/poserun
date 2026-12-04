@@ -391,6 +391,31 @@ def test_backfill_import_failure_counts_failed(env, synthetic_fit_laps):
     assert 'garbage' not in r.get_data(as_text=True), '失败原因不得回显原始字节'
 
 
+def test_real_fit_errors_are_paired_with_their_activity(env, synthetic_fit_laps):
+    c, uid, app = env
+    fit = fit3(synthetic_fit_laps)
+    corrupt = fit[:-1] + bytes([fit[-1] ^ 1])
+    make_factory(app, fits={'2101': b'x', '2102': corrupt})
+    live_connect(c)
+    store = app.extensions['running_store']
+    for day, aid in [(1, '2101'), (2, '2102')]:
+        seed(store, 1, f'2026-11-0{day}T06:00:00+00:00', garmin_id=aid)
+    r = c.post('/api/running/garmin/lap-backfill', json={})
+    assert r.status_code == 200
+    assert r.json['failed'] == r.json['scanned'] == r.json['remaining'] == 2
+    details = {f['garmin_activity_id']: f['reason'] for f in r.json['failures']}
+    assert details['2101'] == '无法解析 FIT：FitEOFError: Tried to read 12 bytes from .FIT file but got 1'
+    assert details['2102'].startswith('无法解析 FIT：FitCRCError: CRC Mismatch [computed:')
+
+
+def test_fit_exception_first_line_fails_closed():
+    from running.garmin_zip_import import _fit_error_reason
+    secret = 'https://example.invalid/u?token=xyz /Users/person/a a@b.test ' + '139' + '0' * 8 + ' Bearer XYZ'
+    assert _fit_error_reason(AssertionError(secret)) == '无法解析 FIT：AssertionError'
+    assert _fit_error_reason(ValueError('Invalid .FIT File Header\n' + secret)) == (
+        '无法解析 FIT：ValueError: Invalid .FIT File Header')
+
+
 def test_backfill_connection_expired_marks_invalid_and_stops(env, synthetic_fit_laps):
     """401/403：沿用 perform_fit_download 既有标记语义（status='invalid'）并立即停批。
     候选按 start_time DESC → 1203 先补，1202 撞 401 停批，1201 绝不续烧预算。"""

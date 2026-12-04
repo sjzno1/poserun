@@ -27,6 +27,7 @@ POST 建 job 返回 202+job_id（服务端随机 id）；GET 查进度（owner �
 """
 import io
 import json
+import re
 import threading
 import zipfile
 
@@ -127,6 +128,24 @@ def scan_garmin_zip(raw, max_bytes=DEFAULT_GARMIN_ZIP_MAX_BYTES, read_fit=True,
     return fits_out, skipped_out
 
 
+_SAFE_FIT_LINE = re.compile(
+    r'Invalid \.FIT File Header|Irregular File Header Size|'
+    r'Tried to read [0-9]{1,9} bytes from \.FIT file but got [0-9]{1,9}|'
+    r'CRC Mismatch \[computed: 0x[0-9A-F]{4}, read: 0x[0-9A-F]{4}\]|'
+    r'Got data message with invalid local message type [0-9]{1,3}|'
+    r'No such dev_data_index=[0-9]{1,3} found')
+
+
+def _fit_error_reason(exc):
+    # 未知消息可能包含字节、路径或无前缀 token；仅放行已知的结构化诊断首行。
+    reason = '无法解析 FIT：' + type(exc).__name__
+    if exc.args and isinstance(exc.args[0], str):
+        lines = exc.args[0][:128].splitlines()
+        if lines and len(lines[0]) < 128 and _SAFE_FIT_LINE.fullmatch(lines[0]):
+            return reason + ': ' + lines[0]
+    return reason
+
+
 def _fit_precheck(raw):
     """parse_upload 前预归类：返回 None＝单 session 活动 FIT 且含 start_time（可导入）；
     否则返回 (status, 脱敏原因)。结构解析失败→failed；无 session→skipped（非活动文件）；
@@ -135,8 +154,8 @@ def _fit_precheck(raw):
         from fitparse import FitFile
         fit = FitFile(io.BytesIO(raw), check_crc=True)
         messages = list(fit.get_messages())
-    except Exception:
-        return ('failed', '无法解析 FIT：文件格式或 CRC 损坏')
+    except Exception as exc:
+        return ('failed', _fit_error_reason(exc))
     sessions = [m for m in messages if m.name == 'session']
     if not sessions:
         return ('skipped', '非活动文件（无 session 记录）')

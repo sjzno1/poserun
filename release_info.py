@@ -1,5 +1,5 @@
 """Single application capability/version source, not a science validation claim."""
-VERSION = '2.27.1'
+VERSION = '2.28.0'
 CAPABILITIES = {
     'measurement_revision': 'unscored-2d-v1',
     'subject_selection_mode': 'automatic_primary_runner',
@@ -116,5 +116,12 @@ CAPABILITIES = {
     # 与基线逐字节一致，byte_diff_headers 15/15 MATCH 实证）。开态 cookie 值改不透明
     # HMAC 句柄（不可解出 uid）、secure=True 恒定、max_age=30天、httponly+samesite=Strict。
     'page_pref_owner_hint': 'gated-default-off',
+    # r31 未启用模块免发必然 404 的可选端点请求（2.28.0）：前端复用 dashboard 既有能力键
+    # （load/training_advice/video_library/nutrition_enabled）＋新增 additive 键
+    # health_shards_enabled（仅 GARMIN_HEALTH_SHARDS_ENABLED 开才追加，关态响应逐字节不变），
+    # 未启用模块（env 旗标关或 owner 关闭）不再发 /load /training-advice /videos /nutrition
+    # /health-shards 请求（console 404 噪声消除）；启用后请求照常发出、功能照常可用。
+    # 服务端响应逻辑零改动（未启用仍 404，既有契约不变）；无新旗标、无新端点。
+    'optional_module_request_gate': 'presentation-only',
 }
 NOTICE = '仅描述二维几何，不输出总分、等级、触地结论或训练诊断。覆盖率不是准确率。'

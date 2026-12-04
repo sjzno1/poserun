@@ -225,9 +225,10 @@ test('纯函数 nutritionAllergenText / nutritionRefLine（独立期望值）', 
 });
 
 test('rmNutrition：旗标关（404）→ 明确不可用提示（非空壳）', async () => {
-  const { exports: M, mount } = loadRunning(async () => ({
+  const { exports: M, mount, sandbox } = loadRunning(async () => ({
     status: 404, ok: false, json: async () => ({ error: '营养卡未启用' }),
   }));
+  sandbox.rmSetModules({ nutrition_enabled: true });   // r31：env 旗标开＋owner 关闭＝API 404（明确拒绝 UI）
   await M.rmNutrition();
   assert.equal(mount.children.length, 1, '404＝渲染明确不可用提示');
   const msg = mount.children[0];
@@ -244,9 +245,10 @@ function findAll(root, pred) {
 }
 
 test('rmNutrition：200 → 四类时机卡真实 DOM 渲染、过敏原标签、替换、引用/适用/停止/复核', async () => {
-  const { exports: M, mount } = loadRunning(async () => ({
+  const { exports: M, mount, sandbox } = loadRunning(async () => ({
     status: 200, ok: true, json: async () => nutritionPayload(),
   }));
+  sandbox.rmSetModules({ nutrition_enabled: true });   // r31：模块启用＝请求照发（门控放行）
   await M.rmNutrition();
   assert.equal(mount.children.length, 1);
   const panel = mount.children[0];
@@ -282,9 +284,10 @@ test('rmNutrition：200 → 四类时机卡真实 DOM 渲染、过敏原标签�
 });
 
 test('rmNutrition：空选项卡 → 占位文案（偏好过滤后无选项）', async () => {
-  const { exports: M, mount } = loadRunning(async () => ({
+  const { exports: M, mount, sandbox } = loadRunning(async () => ({
     status: 200, ok: true, json: async () => nutritionPayload({ emptyPre: true }),
   }));
+  sandbox.rmSetModules({ nutrition_enabled: true });   // r31：模块启用＝请求照发（门控放行）
   await M.rmNutrition();
   const pre = mount.children[0].querySelector('#nutritionCard-pre');
   assert.equal(findAll(pre, c => c.className === 'nutrition-option').length, 0);
@@ -296,7 +299,8 @@ test('主餐全被过滤时仍列兼容替换及其自身过敏原，不显示�
   data.cards.find(c=>c.timing==='pre').compatible_swaps = [
     {name:'米饭配豆腐',allergens:['soy']}, {name:'饭团',allergens:[]}
   ];
-  const {exports:M,mount} = loadRunning(async()=>({status:200,ok:true,json:async()=>data}));
+  const {exports:M,mount,sandbox} = loadRunning(async()=>({status:200,ok:true,json:async()=>data}));
+  sandbox.rmSetModules({ nutrition_enabled: true });   // r31：模块启用＝请求照发（门控放行）
   await M.rmNutrition();
   const pre = mount.children[0].querySelector('#nutritionCard-pre');
   assert.ok(!pre.querySelector('.nutrition-empty'));
@@ -305,9 +309,10 @@ test('主餐全被过滤时仍列兼容替换及其自身过敏原，不显示�
 });
 
 test('本人偏好面板：复选回显排除项、饮食/气候选择、保存按钮', async () => {
-  const { exports: M, mount } = loadRunning(async () => ({
+  const { exports: M, mount, sandbox } = loadRunning(async () => ({
     status: 200, ok: true, json: async () => nutritionPayload(),
   }));
+  sandbox.rmSetModules({ nutrition_enabled: true });   // r31：模块启用＝请求照发（门控放行）
   await M.rmNutrition();
   const pref = mount.children[0].querySelector('#nutritionPref');
   assert.ok(pref, '偏好面板存在');
@@ -323,13 +328,14 @@ test('本人偏好面板：复选回显排除项、饮食/气候选择、保存�
 
 test('保存偏好：勾选过敏原 → PUT /api/running/nutrition/pref 契约＋刷新', async () => {
   const calls = [];
-  const { exports: M, mount } = loadRunning(async (url, opts) => {
+  const { exports: M, mount, sandbox } = loadRunning(async (url, opts) => {
     calls.push({ url, method: (opts && opts.method) || 'GET', body: opts && opts.body });
     if (url === '/api/running/nutrition/pref' && opts && opts.method === 'PUT') {
       return { status: 200, ok: true, json: async () => ({ pref: JSON.parse(opts.body) }) };
     }
     return { status: 200, ok: true, json: async () => nutritionPayload() };
   });
+  sandbox.rmSetModules({ nutrition_enabled: true });   // r31：模块启用＝请求照发（门控放行）
   await M.rmNutrition();
   const pref = mount.children[0].querySelector('#nutritionPref');
   // 勾选大豆（原本未排除）

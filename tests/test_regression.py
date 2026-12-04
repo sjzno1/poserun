@@ -8,6 +8,10 @@ import sys
 import shutil
 import tempfile
 import unittest
+import pytest
+
+# Skip before changing the collector's cwd and environment, too.
+pytest.importorskip("docx")
 
 # 隔离环境：临时 DB / 临时目录（必须在 import app 之前设置）
 _TMP = tempfile.mkdtemp(prefix='poserun_test_')
@@ -20,6 +24,7 @@ os.chdir(_TMP)  # app.py 用相对路径 uploads/reports/data
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+pytest.importorskip("docx")
 import app as app_mod  # noqa: E402
 import backup as backup_mod  # noqa: E402
 

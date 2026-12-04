@@ -113,6 +113,7 @@ def backfill_laps(app, store, uid, vault, limit=DEFAULT_BACKFILL_LIMIT, now=None
     backfilled = 0
     skipped = 0
     failed = 0
+    failures = []
     budget_hit = False
     connection_expired = False
     for item in pending_lap_activities(store, uid, limit):
@@ -125,6 +126,7 @@ def backfill_laps(app, store, uid, vault, limit=DEFAULT_BACKFILL_LIMIT, now=None
             budget_hit = True
             break
         except FitFetchError as exc:
+            failures.append({'garmin_activity_id': item['garmin_activity_id'], 'reason': '下载或导入失败'})
             scanned += 1  # 请求发出去了、只是失败（非连接失效）：计入扫描，整批继续
             failed += 1
             if exc.connection_expired:
@@ -132,6 +134,7 @@ def backfill_laps(app, store, uid, vault, limit=DEFAULT_BACKFILL_LIMIT, now=None
                 break
             continue
         if result.get('status') == 'failed':
+            failures.append({'garmin_activity_id': item['garmin_activity_id'], 'reason': result['reason']})
             # 导入侧失败（解包/解析/入库拒绝）：计 failed，整批继续。
             failed += 1
             continue
@@ -149,4 +152,4 @@ def backfill_laps(app, store, uid, vault, limit=DEFAULT_BACKFILL_LIMIT, now=None
         _upsert_sync_state(store, uid, now.isoformat(), 'ok', None)
     return {'scanned': scanned, 'backfilled': backfilled, 'skipped': skipped,
             'failed': failed, 'remaining': int(remaining), 'budget_hit': budget_hit,
-            'connection_expired': connection_expired}
+            'connection_expired': connection_expired, **({'failures': failures} if failures else {})}

@@ -1,5 +1,14 @@
 /* No credential persistence. All data inserted as text, never server-supplied HTML. */
 const rmText = (id,value) => {const el=document.getElementById(id);if(el) el.textContent=value;};
+/* r31：未启用模块不再发必然 404 的可选端点请求（消 console 404 噪声）。
+   权威来源＝/api/running/dashboard 响应既有能力键（load_enabled/training_advice_enabled/
+   video_library_enabled/nutrition_enabled，与总览入口显隐同一事实源；健康分片无既有键，
+   按 GARMIN_HEALTH_SHARDS_ENABLED 旗标语义在 dashboard 补 additive 键 health_shards_enabled，
+   仅旗标开才追加＝关态响应逐字节不变）。键缺失/取值异常＝保守回退＝照发（行为同基线）。
+   关态唯一差异＝少发必然 404 的请求；响应体/响应头/渲染结构零变化。 */
+let rmModuleState={};
+function rmModuleOn(key){const v=rmModuleState[key];return v===true;}
+function rmSetModules(d){if(d&&typeof d==='object'){rmModuleState=d;}}
 async function rmAPI(path, options) {
   const token=authToken;
   const response=await apiFetch('/api/running'+path,{...options,cache:'no-store'});
@@ -173,7 +182,7 @@ function rmRenderLaps(detail){
   return panel;
 }
 async function rmDashboard(){
-  const d=await rmAPI('/dashboard?timezone='+encodeURIComponent(rmZone()));
+  const d=await ensureModuleState();
   document.getElementById('weeklyEntry').hidden=!d.weekly_report_enabled;
   const gearEntry=document.getElementById('gearEntry'); if(gearEntry) gearEntry.hidden=!d.gear_enabled;
   const statsEntry=document.getElementById('statsEntry'); if(statsEntry) statsEntry.hidden=!d.training_stats_enabled;
@@ -186,6 +195,7 @@ async function rmDashboard(){
     document.getElementById('weeklyEntry').after(link);
   }
   const adviceEntry=document.getElementById('adviceEntry'); if(adviceEntry) adviceEntry.hidden=!d.training_advice_enabled;
+
   rmText('weeklyKm',!d.weekly_evidence.length?'暂无记录':d.weekly_km==null?'距离缺测':d.weekly_km+' km');
   rmText('weeklyEvidence',`周起点 ${d.weekly_start} / ${d.week_timezone} · 来源活动 #${d.weekly_evidence.join(', #')||'无'} · 未核验${d.weekly_missing_distance?'；存在缺失距离':''}`);
   rmActivityList('recentActivities',d.recent_activities,d.track_map_enabled,d.facet_charts_enabled,d.zones_enabled);rmText('dashboardNotice',d.notice);
@@ -225,6 +235,7 @@ function rmHealthValueText(metric,v){
 }
 async function rmHealthCard(){
   const card=document.getElementById('healthCard');if(!card)return;
+  if(!rmModuleOn('health_shards_enabled'))return;   // r31：旗标关＝不发必然 404 的请求（卡片本就 hidden，零 DOM 变化）
   let d;
   try{d=await rmAPI('/health-shards?range=7d');}
   catch(e){card.hidden=true;return;}   // 404（旗标关）或网络错误：卡片保持隐藏
@@ -404,7 +415,7 @@ async function rmReady(){
     if(window.PAGE==='home') await rmDashboard();
     if(window.PAGE==='garmin') await rmGarmin();
     if(window.PAGE==='training-stats') await rmTrainingStats();
-    if(window.PAGE==='training') await rmPlanPanel();
+    if(window.PAGE==='training' && rmModuleOn('training_plan_enabled')) await rmPlanPanel();
     if(window.PAGE==='videos') await rmVideoLibrary();
     if(window.PAGE==='nutrition') await rmNutrition();
   } catch(e){rmText('runningStatus',e.message);}
@@ -1185,6 +1196,7 @@ function rmModuleUnavailable(mount,moduleName){
 async function rmVideoLibrary(){
   const mount=document.getElementById('videoMount');
   if(!mount)return;
+  if(!rmModuleOn('video_library_enabled')){rmModuleUnavailable(mount,'入门动作视频库');return;}
   const token=authToken;
   const guarded=()=>!rmRetired&&token===authToken&&token===localStorage.getItem('poserun_token');
   const r=await apiFetch('/api/running/videos',{cache:'no-store'});
@@ -1353,6 +1365,7 @@ function nutritionPanelDom(payload,guarded){
 }
 async function rmNutrition(){
   const mount=document.getElementById('nutritionMount');if(!mount)return;
+  if(!rmModuleOn('nutrition_enabled')){rmModuleUnavailable(mount,'补给与饮水卡');return;}
   const tokenAtStart=localStorage.getItem('poserun_token');
   const guarded=fn=>async(...args)=>{
     if(localStorage.getItem('poserun_token')!==tokenAtStart)return;
@@ -1370,4 +1383,4 @@ async function rmNutrition(){
 }
 
 // Data loads only after common.js has verified the current session.
-if(typeof module!=='undefined'&&module.exports){module.exports={rmActivityList,rmDetail,rmLapText,rmLapPaceText,rmLapHygieneClass,rmLapPaceTextHygiene,rmLapsPanelDom,rmRenderLaps,RM_LAP_COLUMNS,rmLapBackfillPendingText,rmLapBackfillText,rmLapBackfillPanelDom,rmLapBackfillMount,RM_LAP_BACKFILL_PANEL,RM_LAP_BACKFILL_PENDING,RM_LAP_BACKFILL_RUN,RM_LAP_BACKFILL_STATUS,rmWeekly,weeklyDistanceText,weeklyMetricsRows,weeklyPaceText,weeklyActivityDistance,weeklyChartBars,weeklyChartCaption,weeklyChartSvg,weeklyChartDom,weeklyPanelDom,rmPlanPanel,planDayText,planStatusText,planVolumeLine,planDiffLines,planWeekRows,PLAN_DAY_LABELS,PLAN_DAY_NAMES,garminJobLine,garminJobDoneText,garminFailureLines,GARMIN_JOB_STATUS_TEXT,rmGarminZipFlag,rmStartGarminZipPoll,rmStopGarminZipPoll,rmVideoLibrary,rmModuleUnavailable,videoCatalogDom,videoPlayerDom,videoCatalogItems,videoAngleLabel,videoStatusText,videoCategoryPath,videoItemText,videoLicenseLine,videoRateLabel,VIDEO_ANGLE_LABELS,VIDEO_RATES,rmNutrition,nutritionPanelDom,nutritionCardDom,nutritionOptionDom,nutritionPrefDom,nutritionTimingLabel,nutritionDietLabel,nutritionClimateLabel,nutritionAllergenText,nutritionRefLine,SHARE_CARD_NOTICE,shareCardSourceLabel,shareCardFilename,shareCardAltText,shareCardEntryDom,shareCardPreviewDom,rmWireShareCard};}
+if(typeof module!=='undefined'&&module.exports){module.exports={rmActivityList,rmDetail,rmLapText,rmLapPaceText,rmLapHygieneClass,rmLapPaceTextHygiene,rmLapsPanelDom,rmRenderLaps,RM_LAP_COLUMNS,rmLapBackfillPendingText,rmLapBackfillText,rmLapBackfillPanelDom,rmLapBackfillMount,RM_LAP_BACKFILL_PANEL,RM_LAP_BACKFILL_PENDING,RM_LAP_BACKFILL_RUN,RM_LAP_BACKFILL_STATUS,rmWeekly,weeklyDistanceText,weeklyMetricsRows,weeklyPaceText,weeklyActivityDistance,weeklyChartBars,weeklyChartCaption,weeklyChartSvg,weeklyChartDom,weeklyPanelDom,rmPlanPanel,planDayText,planStatusText,planVolumeLine,planDiffLines,planWeekRows,PLAN_DAY_LABELS,PLAN_DAY_NAMES,garminJobLine,garminJobDoneText,garminFailureLines,GARMIN_JOB_STATUS_TEXT,rmGarminZipFlag,rmStartGarminZipPoll,rmStopGarminZipPoll,rmVideoLibrary,rmModuleUnavailable,videoCatalogDom,videoPlayerDom,videoCatalogItems,videoAngleLabel,videoStatusText,videoCategoryPath,videoItemText,videoLicenseLine,videoRateLabel,VIDEO_ANGLE_LABELS,VIDEO_RATES,rmNutrition,nutritionPanelDom,nutritionCardDom,nutritionOptionDom,nutritionPrefDom,nutritionTimingLabel,nutritionDietLabel,nutritionClimateLabel,nutritionAllergenText,nutritionRefLine,SHARE_CARD_NOTICE,shareCardSourceLabel,shareCardFilename,shareCardAltText,shareCardEntryDom,shareCardPreviewDom,rmWireShareCard,rmModuleOn,rmSetModules};}

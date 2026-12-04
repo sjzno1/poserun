@@ -224,9 +224,10 @@ test('纯函数 videoCatalogItems：树扁平化、到期/下架条目不渲染�
 });
 
 test('rmVideoLibrary：旗标关（404）→ 明确不可用提示（非空壳）', async () => {
-  const { exports: M, mount } = loadRunning(async () => ({
+  const { exports: M, mount, sandbox } = loadRunning(async () => ({
     status: 404, json: async () => ({ error: '视频库未启用' }),
   }));
+  sandbox.rmSetModules({ video_library_enabled: true });   // r31：模块启用＝请求照发（门控放行）
   await M.rmVideoLibrary();
   assert.equal(mount.children.length, 1, '404＝渲染明确不可用提示');
   const msg = mount.children[0];
@@ -243,9 +244,10 @@ function findAll(root, pred) {
 }
 
 test('rmVideoLibrary：200 → 类别浏览真实 DOM 渲染、到期条目不显示', async () => {
-  const { exports: M, mount } = loadRunning(async () => ({
+  const { exports: M, mount, sandbox } = loadRunning(async () => ({
     status: 200, ok: true, json: async () => catalogPayload({ withExpired: true }),
   }));
+  sandbox.rmSetModules({ video_library_enabled: true });   // r31：模块启用＝请求照发（门控放行）
   await M.rmVideoLibrary();
   assert.equal(mount.children.length, 1);
   const section = mount.children[0];
@@ -263,9 +265,10 @@ test('rmVideoLibrary：200 → 类别浏览真实 DOM 渲染、到期条目不�
 });
 
 test('rmVideoLibrary：空目录 → 占位文案', async () => {
-  const { exports: M, mount } = loadRunning(async () => ({
+  const { exports: M, mount, sandbox } = loadRunning(async () => ({
     status: 200, ok: true, json: async () => ({ enabled: true, count: 0, tree: [] }),
   }));
+  sandbox.rmSetModules({ video_library_enabled: true });   // r31：模块启用＝请求照发（门控放行）
   await M.rmVideoLibrary();
   assert.equal(mount.children.length, 1);
   const status = mount.children[0].querySelector('.video-status');
@@ -284,6 +287,7 @@ test('videoPlayerDom：慢放速率切换 0.25/0.5/0.75/1 → playbackRate、文
     }
     throw new Error('意外请求 ' + url);
   });
+  sandbox.rmSetModules({ video_library_enabled: true });   // r31：模块启用＝请求照发（门控放行）
   await M.rmVideoLibrary();
   const section = mount.children[0];
   const allBtns = [];
@@ -331,12 +335,13 @@ test('videoPlayerDom：慢放速率切换 0.25/0.5/0.75/1 → playbackRate、文
 });
 
 test('videoPlayerDom：点击到期条目（详情 404）→ 不渲染播放器、提示已下架', async () => {
-  const { exports: M, mount } = loadRunning(async (url) => {
+  const { exports: M, mount, sandbox } = loadRunning(async (url) => {
     if (url === '/api/running/videos') {
       return { status: 200, ok: true, json: async () => catalogPayload() };
     }
     return { status: 404, ok: false, json: async () => ({ error: '视频不存在或已下架' }) };
   });
+  sandbox.rmSetModules({ video_library_enabled: true });   // r31：模块启用＝请求照发（门控放行）
   await M.rmVideoLibrary();
   const section = mount.children[0];
   const allBtns = [];

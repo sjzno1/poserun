@@ -2,7 +2,7 @@
 
 PoseRun 是一个自托管的跑步姿态（跑姿）视频分析系统：上传跑步视频，基于 **YOLO11n-Pose 关键点检测 + LSTM 时序平滑** 提取二维人体关键点，计算膝盖角、小腿角、跨步、对称性、身体前倾等几何指标，并生成**证据安全**的分析报告（PDF/DOCX）与关键帧标注。
 
-当前版本：**v2.27.1**（见 `release_info.py`）。
+当前版本：**v2.28.0**（见 `release_info.py`）。
 
 > ⚠️ **默认凭据警示**：全新安装首次启动会种子管理员账号 **`admin / admin123`**。
 > 这是公开的默认值，**登录后请立即修改密码**（界面右上角用户菜单 → 修改密码），
@@ -25,7 +25,7 @@ PoseRun 是一个自托管的跑步姿态（跑姿）视频分析系统：上传
 
 ```bash
 # 构建（镜像内自动下载 YOLO11n-Pose 权重，约6MB）
-docker build -t poserun:2.27.1 .
+docker build -t poserun:2.28.0 .
 
 # 运行（首次启动种子 admin/admin123，登录后立即改密）
 docker run -d --name poserun \
@@ -35,7 +35,7 @@ docker run -d --name poserun \
   -v poserun-reports:/app/reports \
   -e ADMIN_PASSWORD='换一个强密码' \
   -e AUTH_SECRET="$(python3 -c 'import secrets;print(secrets.token_hex(32))')" \
-  poserun:2.27.1
+  poserun:2.28.0
 ```
 
 浏览器访问 `http://localhost:8080`。摄像头实时页面需要 HTTPS：可在容器内放置
@@ -105,12 +105,12 @@ pytest calibration/tests/ -q \
 - `tests/`：后端契约、回归、发布加固、worker 等测试；部分端到端用例需要真实模型权重。
 - `calibration/`：验收脚本与测试（真实视频管线、报告契约、生产安全检查等），
   部分脚本需要真实跑步视频素材，缺素材时会明确跳过/报错，不会伪造结果。
-- 已知遗留问题（v2.8.0 源码自带，非发布整理引入）：
-  - `test_cadence_candidate.py` / `test_overlap_evidence.py` 引用的实验模块未随 v2.8.0 发布，
-    收集会报错，上面命令已用 `--ignore` 排除；
-  - `calibration/test_measurement_contract.py` 中 4 项测量契约断言与当前实现不一致
-    （画布纵横比无关性、LSTM 平滑确定性），在原始源码上同样失败，待后续版本修复；
-  - NAS 沙箱相关的 9 项用例在普通环境自动跳过。
+- 历史记录：以下是 v2.8.0 源码自带的问题和测试限制，非发布整理引入，不代表当前版本的测试结果：
+  - 当时发布的源码未包含 `test_cadence_candidate.py` / `test_overlap_evidence.py` 引用的实验模块，
+    导致测试收集报错；上面的命令用 `--ignore` 排除了这两个文件；
+  - `calibration/test_measurement_contract.py` 中 4 项测量契约断言与当时的实现不一致
+    （画布纵横比无关性、LSTM 平滑确定性），在原始源码上同样失败，当时留待后续版本修复；
+  - 当时 NAS 沙箱相关的 9 项用例在普通环境自动跳过。
 
 ## OpenAPI Spec（C.4）
 
