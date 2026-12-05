@@ -482,7 +482,15 @@ def make_blueprint(store):
         from .advice_explain import explain_advice, recovery_context_from_shards, RECOVERY_WINDOW_DAYS
         uid = g.current_user['id']
         # 仅会话 uid；?owner= 伪造参数一律忽略（owner-scoped）。
-        result = training_advice(store, uid, days=days)
+        from .coach_rules import coach_rules_on
+        if coach_rules_on(current_app):
+            pct = request.args.get('weekly_pct')
+            if pct is not None and not re.fullmatch(r'(?:100|[1-9]?[0-9])', pct):
+                return jsonify(error='周增幅阈值须为 0..100 的整数'), 400
+            result = training_advice(store, uid, days=days, include_coach=True,
+                                     threshold=int(pct) if pct is not None else None)
+        else:
+            result = training_advice(store, uid, days=days)
         # 恢复上下文：本人 health_shards 近 7 天（既有 store 读接口；空表→全 null 不推断）。
         end_date = datetime.now(_tz(timedelta(hours=8))).date()
         shards = store.health_shards(

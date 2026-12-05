@@ -107,7 +107,7 @@ check('health_shards 表存在（additive）', hs_exists is not None)
 check('health_shards 表为空（零写入）', hs_count == 0, 'count=%d' % hs_count)
 
 # 6) 版本/能力
-check('VERSION 2.28.0', VERSION == '2.28.0', VERSION)
+check('VERSION 2.29.0', VERSION == '2.29.0', VERSION)
 check('CAPABILITIES 含 r24 扩围＋r25 海拔标记（均无新旗标）',
       CAPABILITIES.get('lap_backfill_legacy_scope') == 'additive-no-new-flag'
       and CAPABILITIES.get('elevation_backfill') == 'additive-no-new-flag',
@@ -547,7 +547,7 @@ check('r27 开态：lap 行数值不变（distance_m=150.0）',
       _hyg_on_laps[2]['distance_m'] == 150.0, str(_hyg_on_laps[2]['distance_m']))
 
 # 版本与能力
-check('r27 VERSION==2.28.0', VERSION == '2.28.0', VERSION)
+check('r27 VERSION==2.29.0', VERSION == '2.29.0', VERSION)
 check('r27 CAPABILITIES 含 lap_hygiene:gated-default-off',
       CAPABILITIES.get('lap_hygiene') == 'gated-default-off',
       str(CAPABILITIES.get('lap_hygiene')))

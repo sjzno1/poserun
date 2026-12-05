@@ -34,7 +34,7 @@
 @media(max-width:700px){.ta-form{flex-direction:column;align-items:stretch}.ta-item{padding:12px}}
 </style></head><body><script>window.PAGE='training-advice';</script><main class="rm-main">
 <nav aria-label="页面导航"><a href="/">总览</a> · <a href="/activities.html">活动档案</a> · <a href="/training-load">训练负荷</a> · <a href="/activity-zones"{% if not show_link %} hidden{% endif %}>心率・配速区间</a></nav>
-<h1>训练建议（规则模板）</h1>
+<h1>训练建议（规则模板）</h1>{% if coach %}{% include 'coach-panel.jinja' %}{% endif %}
 <p class="rm-evidence">由确定性规则模板基于本人已有分析数据（训练负荷/心率区间/周统计）生成 · 未核验，不评分、不诊断。数字忠实于输入数据，证据引用真实数据窗口；无足够数据时不给推断。离线计算，无外部网络请求，不调用任何模型。</p>
 <p role="status" aria-live="polite" id="adviceStatus"></p>
 <section class="rm-panel" aria-label="训练建议列表">
@@ -187,7 +187,7 @@ async function taLoad() {
   status.textContent = '正在基于本人数据生成建议…';
   var token = authToken;
   try {
-    var r = await apiFetch('/api/running/training-advice?days=' + encodeURIComponent($('adviceDays').value), { cache: 'no-store' });
+    var r = await apiFetch('/api/running/training-advice?{% if coach %}weekly_pct=' + window.coachPct() + '&{% endif %}days=' + encodeURIComponent($('adviceDays').value), { cache: 'no-store' });
     if (taRetired || token !== authToken || token !== localStorage.getItem('poserun_token')) return;
     var d = await r.json();
     if (taRetired || token !== authToken || token !== localStorage.getItem('poserun_token')) return;
@@ -211,4 +211,4 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = { TA_EMPTY, TA_NO_RULE, taEmptyText, taAdviceItems, taMetaRows,
                      taWhyDescriptor, taRecoveryRows, taRecoveryNote };
 }
-</script></body></html>
+</script>{% if coach %}{% include 'coach-script.jinja' %}{% endif %}</body></html>

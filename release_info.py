@@ -1,5 +1,5 @@
 """Single application capability/version source, not a science validation claim."""
-VERSION = '2.28.0'
+VERSION = '2.29.0'
 CAPABILITIES = {
     'measurement_revision': 'unscored-2d-v1',
     'subject_selection_mode': 'automatic_primary_runner',
@@ -123,5 +123,7 @@ CAPABILITIES = {
     # /health-shards 请求（console 404 噪声消除）；启用后请求照常发出、功能照常可用。
     # 服务端响应逻辑零改动（未启用仍 404，既有契约不变）；无新旗标、无新端点。
     'optional_module_request_gate': 'presentation-only',
+    # r37：按个人阈值解释相邻完整周跑量增幅；既有 COACH_RULES_ENABLED 仅环境值 '1' 开启。
+    'coach_focus': 'gated-default-off',
 }
 NOTICE = '仅描述二维几何，不输出总分、等级、触地结论或训练诊断。覆盖率不是准确率。'

@@ -197,7 +197,7 @@ def evaluate_rules(load=None, zones=None, weekly=None):
             'assumptions': ASSUMPTIONS}
 
 
-def training_advice(store, uid, days=90, today=None, profile=None, now=None):
+def training_advice(store, uid, days=90, today=None, profile=None, now=None, *, include_coach=False, threshold=None):
     """收集器：复用 owner-scoped 分析函数 → 纯规则组合。不新增存储。
 
     days 为负荷窗口（7..365，调用方校验）；区间取最近 90 次活动的心率区间；
@@ -210,5 +210,8 @@ def training_advice(store, uid, days=90, today=None, profile=None, now=None):
     result = evaluate_rules(load, zones, stats['weekly_trend'])
     result['days'] = days
     result['timezone'] = 'Asia/Shanghai'
+    if include_coach:
+        from .coach_rules import coach_focus
+        result['coach_focus'] = coach_focus(store, uid, now_dt.astimezone(_BJT).date(), threshold)
     result['generated_at'] = datetime.now(timezone.utc).isoformat()
     return result

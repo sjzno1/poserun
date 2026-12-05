@@ -1,0 +1,37 @@
+<script>
+(() => {
+  const input = $('coachLimit'), points = $('coachPoints');
+  const ready = window.onAuthReady, render = taRender;
+  let pref;
+  window.coachPct = () => input.value;
+  window.onAuthReady = user => {
+    $('coachPanel').hidden = !user;
+    points.replaceChildren();
+    if (user) {
+      pref = 'poserun.coach.weekly_pct.' + user.id;
+      input.value = localStorage.getItem(pref) ?? '{{ default_pct }}';
+      if (!input.validity.valid) input.value = '{{ default_pct }}';
+    }
+    ready(user);
+  };
+  input.onchange = () => {
+    if (!input.reportValidity()) return;
+    localStorage.setItem(pref, input.value);
+    taLoad();
+  };
+  taRender = payload => {
+    render(payload);
+    points.replaceChildren();
+    for (const p of payload.coach_focus) {
+      const details = document.createElement('details'), title = document.createElement('summary');
+      title.textContent = p.name + ' ' + p.trigger;
+      details.append(title);
+      for (const text of [...p.windows.map(w => `${w.start} 至 ${w.end}：${w.distance_m} 米`), p.basis, p.suggestion]) {
+        const line = document.createElement('p'); line.textContent = text; details.append(line);
+      }
+      points.append(details);
+    }
+    if (!points.childElementCount) points.textContent = '未触发（未超过阈值，或完整周距离不足）。';
+  };
+})();
+</script>

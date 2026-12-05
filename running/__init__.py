@@ -9,6 +9,7 @@ from .page_preferences import bind_page_preferences
 from . import running_store as _rs
 from . import track_import as _ti
 from .routes import make_blueprint
+from .coach_rules import WEEKLY, coach_rules_on
 
 # 删号硬删顺序：先引用侧、后被引用侧（PRAGMA foreign_key_list 全表 FK 图审计，
 # tests/running/test_delete_account.py::test_deletion_order_is_fk_safe_and_complete 守护）。
@@ -194,7 +195,8 @@ def register_running(app, data_dir='data', limiter=None):
         # C.2 急停：POSE_AI_DISABLED 优先于一切旗标（急停时入口不渲染＋路由拒绝）。
         if app.config['POSE_AI_DISABLED'] or not app.config['TRAINING_ADVICE_ENABLED']:
             abort(404)
-        return pages.get_template('training-advice.html').render(show_link=module_enabled('zones'))
+        return pages.get_template('training-advice.html').render(show_link=module_enabled('zones'),
+            coach=coach_rules_on(app), default_pct=WEEKLY['default'])
 
     @app.get('/videos')
     def videos_page():
