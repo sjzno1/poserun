@@ -167,24 +167,95 @@ def _fit_precheck(raw):
     return None
 
 
+# ---------- r40：CRC 不符 FIT 的显式容错重导（FIT_CRC_TOLERANT_IMPORT_ENABLED，默认关） ----------
+# A 节判据（证据 round-40/evidence/fit-a-experiment.json：基线 c65ed7f 上合成 7 类样本实测）：
+#  1. 仅尾部 CRC 字节不符（消息体完整）：check_crc=False 读出与正常件逐字段相同的
+#     session（start_time/total_distance/total_timer_time 一致）→ CRC 不符本身不证明数据缺失，
+#     存在一条「可证明结构完好」的降级空间。
+#  2. 结构截断（尾部截断、文件头截断、去 CRC trailer 的断尾）：check_crc=False 仍抛
+#     FitEOFError/FitHeaderError，读不出 session → 截断件在容错路径依旧 fail-closed，
+#     不存在「截断件伪装成完整 session 入库」的通道——这是允许开容错门的判据核心。
+#  3. session 存在但距离/时长被腐蚀（如 distance=0 + duration=1800）：靠自洽门拦下。
+# 结论：CRC 不符「可能」意味着文件截断，直接放行＝把残缺数据当真值，违反
+# 「缺数＝缺失、不伪造」的口径纪律 → check_crc=True 的拒绝必须保持为默认路径；
+# 容错只在用户显式开旗（env 值严格 '1'）后生效，且仅接受
+# 「结构完好 ＋ 唯一 session ＋ start_time 非空 ＋ 距离/时长自洽」四关全过的 CRC 不符件，
+# 入库行带可见标记；任一关不过 → 仍然拒绝并给结构化原因。禁静默降级、禁填零/插值。
+CRC_TOLERANT_NOTE = 'CRC 校验失败导入（数据可能不完整）'
+_CRC_SPEED_MIN = 0.1   # m/s：拦下距离/时长倒挂、零值腐蚀
+_CRC_SPEED_MAX = 12.0  # m/s：优于世界纪录配速即视为数据损坏，不是跑步
+
+
+def _is_crc_only_failure(reason):
+    """严格预检的分类结果是否恰为「CRC 不符」——只有这类才进容错通道。
+    精确匹配结构化串（CRC Mismatch）：EOF/header/多 session/通用兜底文案一律 False。"""
+    return bool(reason) and 'CRC Mismatch' in reason
+
+
+def _fit_tolerant_accept(raw):
+    """容错重导预检（仅在旗标开且严格预检判为 CRC 不符后调用）。
+    返回 None＝可容错接受（结构完好＋唯一 session＋start_time＋距离/时长自洽）；
+    否则 (status, 脱敏原因)——结构仍坏的文件这里依旧 failed，绝不入库。"""
+    try:
+        from fitparse import FitFile
+        fit = FitFile(io.BytesIO(raw), check_crc=False)
+        messages = list(fit.get_messages())
+    except Exception as exc:
+        return ('failed', _fit_error_reason(exc))
+    sessions = [m for m in messages if m.name == 'session']
+    if not sessions:
+        return ('skipped', '非活动文件（无 session 记录）')
+    if len(sessions) > 1:
+        return ('failed', '多运动文件：P1 仅接受单 session 活动 FIT')
+    values = sessions[0].get_values()
+    if values.get('start_time') is None:
+        return ('skipped', '活动缺少 start_time，未导入')
+    try:
+        distance = float(values.get('total_distance'))
+        duration = float(values.get('total_timer_time'))
+    except (TypeError, ValueError):
+        return ('failed', 'CRC 容错被拒：距离/时长缺失或非数值')
+    if not (distance > 0 and duration > 0
+            and _CRC_SPEED_MIN <= distance / duration <= _CRC_SPEED_MAX):
+        return ('failed', 'CRC 容错被拒：距离/时长缺失或不自洽')
+    return None
+
+
 def import_one(uid, name, raw, store, flags):
     """单 FIT 全量导入（复用既有管线）：parse_upload → store.add 去重 →
     新活动 best-effort 持久化 GPS 轨迹/指标序列（失败不影响摘要）。
     返回 (status, reason)：imported/duplicate/skipped/failed＋脱敏原因（不回显原始字节）。
-    flags: {'track','facets','zones'} 持久化开关（沿用 TRACK_MAP/FACET_CHARTS/ZONES 旗标）。"""
+    flags: {'track','facets','zones'} 持久化开关（沿用 TRACK_MAP/FACET_CHARTS/ZONES 旗标）；
+    r40 追加 'fit_crc_tolerant'（缺省即假：关态执行路径与基线逐字节相同）。"""
     pre = _fit_precheck(raw)
+    tolerant = False
     if pre is not None:
-        return pre
+        if pre[0] == 'failed' and flags.get('fit_crc_tolerant') \
+                and _is_crc_only_failure(pre[1]):
+            tolerant_pre = _fit_tolerant_accept(raw)
+            if tolerant_pre is not None:
+                return tolerant_pre
+            tolerant = True
+        else:
+            return pre
     try:
-        activity, laps = parse_upload(name, raw)
+        activity, laps = parse_upload(name, raw, crc_tolerant=tolerant)
     except ValueError:
         return ('failed', '无法解析 FIT：请检查格式、CRC 和单 session 活动摘要')
+    if tolerant:
+        # 可见状态（判据第 4 条）：不加 schema——notes 是既有列，标记为系统常量；
+        # 设备来源记录只读（running_store.py:243/561 DeviceSourceError），
+        # 该 notes 不会被用户更正路径改写，标记恒可信任。
+        activity = dict(activity)
+        activity['notes'] = CRC_TOLERANT_NOTE
     try:
         row, created = store.add(uid, activity, laps)
     except ValueError as exc:
         return ('failed', str(exc))
     if created and (flags.get('track') or flags.get('facets') or flags.get('zones')):
         # additive best-effort：仅新导入存抽稀轨迹/指标序列；原始字节不落盘；失败不影响摘要。
+        # r40：容错件的 GPS 抽取仍走既有 fail-closed 路径——CRC 坏不保证轨迹完整，
+        # 解不出来就保持「无轨迹」，绝不补点。
         try:
             raw_points = extract_track_points(name, raw)
             if flags.get('track'):

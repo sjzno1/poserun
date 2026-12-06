@@ -31,7 +31,7 @@ function rmActivityList(id, rows, trackEnabled, facetEnabled, zonesEnabled) {
   rows.forEach(a=>{
     const li=document.createElement('li'), link=document.createElement('a');
     link.href='/activities.html#'+a.id;
-    link.textContent=`${a.start_time} · ${rmSport(a)} · ${a.distance_m==null?'距离未知':(a.distance_m/1000).toFixed(2)+' km'} · 来源 ${rmSource(a.source)}`;
+    link.textContent=`${a.start_time} · ${rmSport(a)} · ${a.distance_m==null?'距离未知':(a.distance_m/1000).toFixed(2)+' km'} · 来源 ${rmSource(a.source)}${rmCrcTolerantSuffix(a)}`;
     li.append(link);
     // ②地图维度：轨迹入口按 has_track 逐活动渲染（旗标关时 API 不返回该字段→undefined→不渲染，零 DOM 变化）。
     if(trackEnabled&&a.has_track){const t=document.createElement('a');t.className='rm-track-link';t.href='/activity-track?id='+a.id;t.textContent='轨迹';li.append(document.createTextNode(' · '),t);}
@@ -46,7 +46,9 @@ async function rmDetail(){
   const a=d.activity;
   const fields=document.getElementById('activityFields'); if(!fields)return;
   fields.replaceChildren();
-  for(const [label,value] of [['开始时间（UTC）',a.start_time],['运动',rmSport(a)],['距离（m）',a.distance_m],['时长（s）',a.duration_s],['平均心率（bpm）',a.avg_hr],['来源',rmSource(a.source)],['文件 SHA-256',a.file_sha256]]){
+  for(const [label,value] of [['开始时间（UTC）',a.start_time],['运动',rmSport(a)],['距离（m）',a.distance_m],['时长（s）',a.duration_s],['平均心率（bpm）',a.avg_hr],['来源',rmSource(a.source)],['文件 SHA-256',a.file_sha256],
+    // r40：仅容错标记行出现该字段（notes 恰为系统常量；正常行 notes≠常量 → 零节点，与基线一致）。
+    ...(a.notes===RM_CRC_TOLERANT_NOTE?[['数据完整性',RM_CRC_TOLERANT_NOTE]]:[])]){
     const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value??'未知';dd.style.overflowWrap='anywhere';fields.append(dt,dd);
   }
   rmRenderLaps(d);
@@ -949,9 +951,34 @@ function garminJobDoneText(job){
   if(job.status==='failed')return'导入失败：'+(job.error||'未知原因');
   return '导入完成：导入 '+job.imported+' · 重复 '+job.duplicate+' · 跳过 '+job.skipped+' · 失败 '+job.failed;
 }
-function garminFailureLines(job){
-  return((job&&job.failures)||[]).map(f=>(f.name||'未知文件')+'：'+(f.reason||'未知原因'));
+// r40 C 节：失败原因的用户处置建议（纯呈现层映射，服务端错误模型与留档口径不动——
+// 逐活动 failures_json 仍是 3d00ad8 建立的单一事实源，本表只负责「怎么说给用户听」）。
+// 仅结构化诊断尾串参与匹配；旧通用文案（如「文件格式或 CRC 损坏」「未知原因」）
+// 不命中任何 token → 输出与基线逐字节相同（既有 node/browser 断言零改动即为证）。
+const RM_FIT_ADVICE=[['CRC Mismatch','文件可能截断或传输损坏，可从佳明重新导出该活动后重新导入'],
+ ['Tried to read','文件疑似截断，可从佳明重新导出该活动'],
+ ['Invalid .FIT File Header','文件头无效，请确认导出的是标准 FIT 文件'],
+ ['Irregular File Header Size','文件头长度异常，请从佳明重新导出该活动'],
+ ['local message type','文件内部消息编码不受支持，建议从佳明重新导出'],
+ ['dev_data_index','文件内原始数据索引异常，建议从佳明重新导出'],
+ ['多运动文件','请把多运动活动拆成单次活动后分别导出'],
+ ['非活动文件','该文件不是活动记录，属正常跳过，无需处理'],
+ ['缺少 start_time','设备未记录开始时间，系统不猜日期，无需处理'],
+ ['请检查格式、CRC 和单 session 活动摘要','可从佳明重新导出该活动后重新导入']];
+function fitFailureAdvice(reason){
+  for(const[token,advice]of RM_FIT_ADVICE)if(reason.indexOf(token)>=0)return'（'+advice+'）';
+  return'';
 }
+function garminFailureLines(job){
+  return((job&&job.failures)||[]).map(f=>{
+    const reason=f.reason||'未知原因';
+    return(f.name||'未知文件')+'：'+reason+fitFailureAdvice(reason);
+  });
+}
+// r40 B 节：容错入库行的可见标记，须与服务端 CRC_TOLERANT_NOTE 逐字一致
+// （node 测试直接读 running/garmin_zip_import.py 源文本比对常量，钉死跨语言漂移）。
+const RM_CRC_TOLERANT_NOTE='CRC 校验失败导入（数据可能不完整）';
+function rmCrcTolerantSuffix(a){return a&&a.notes===RM_CRC_TOLERANT_NOTE?' · ⚠ CRC 容错导入':'';}
 let rmGarminZipTimer=null;
 function rmStopGarminZipPoll(){if(rmGarminZipTimer){clearInterval(rmGarminZipTimer);rmGarminZipTimer=null;}}
 function rmGarminZipFlag(enabled){
@@ -1383,4 +1410,4 @@ async function rmNutrition(){
 }
 
 // Data loads only after common.js has verified the current session.
-if(typeof module!=='undefined'&&module.exports){module.exports={rmActivityList,rmDetail,rmLapText,rmLapPaceText,rmLapHygieneClass,rmLapPaceTextHygiene,rmLapsPanelDom,rmRenderLaps,RM_LAP_COLUMNS,rmLapBackfillPendingText,rmLapBackfillText,rmLapBackfillPanelDom,rmLapBackfillMount,RM_LAP_BACKFILL_PANEL,RM_LAP_BACKFILL_PENDING,RM_LAP_BACKFILL_RUN,RM_LAP_BACKFILL_STATUS,rmWeekly,weeklyDistanceText,weeklyMetricsRows,weeklyPaceText,weeklyActivityDistance,weeklyChartBars,weeklyChartCaption,weeklyChartSvg,weeklyChartDom,weeklyPanelDom,rmPlanPanel,planDayText,planStatusText,planVolumeLine,planDiffLines,planWeekRows,PLAN_DAY_LABELS,PLAN_DAY_NAMES,garminJobLine,garminJobDoneText,garminFailureLines,GARMIN_JOB_STATUS_TEXT,rmGarminZipFlag,rmStartGarminZipPoll,rmStopGarminZipPoll,rmVideoLibrary,rmModuleUnavailable,videoCatalogDom,videoPlayerDom,videoCatalogItems,videoAngleLabel,videoStatusText,videoCategoryPath,videoItemText,videoLicenseLine,videoRateLabel,VIDEO_ANGLE_LABELS,VIDEO_RATES,rmNutrition,nutritionPanelDom,nutritionCardDom,nutritionOptionDom,nutritionPrefDom,nutritionTimingLabel,nutritionDietLabel,nutritionClimateLabel,nutritionAllergenText,nutritionRefLine,SHARE_CARD_NOTICE,shareCardSourceLabel,shareCardFilename,shareCardAltText,shareCardEntryDom,shareCardPreviewDom,rmWireShareCard,rmModuleOn,rmSetModules};}
+if(typeof module!=='undefined'&&module.exports){module.exports={rmActivityList,rmDetail,rmLapText,rmLapPaceText,rmLapHygieneClass,rmLapPaceTextHygiene,rmLapsPanelDom,rmRenderLaps,RM_LAP_COLUMNS,rmLapBackfillPendingText,rmLapBackfillText,rmLapBackfillPanelDom,rmLapBackfillMount,RM_LAP_BACKFILL_PANEL,RM_LAP_BACKFILL_PENDING,RM_LAP_BACKFILL_RUN,RM_LAP_BACKFILL_STATUS,rmWeekly,weeklyDistanceText,weeklyMetricsRows,weeklyPaceText,weeklyActivityDistance,weeklyChartBars,weeklyChartCaption,weeklyChartSvg,weeklyChartDom,weeklyPanelDom,rmPlanPanel,planDayText,planStatusText,planVolumeLine,planDiffLines,planWeekRows,PLAN_DAY_LABELS,PLAN_DAY_NAMES,garminJobLine,garminJobDoneText,garminFailureLines,fitFailureAdvice,RM_FIT_ADVICE,RM_CRC_TOLERANT_NOTE,rmCrcTolerantSuffix,GARMIN_JOB_STATUS_TEXT,rmGarminZipFlag,rmStartGarminZipPoll,rmStopGarminZipPoll,rmVideoLibrary,rmModuleUnavailable,videoCatalogDom,videoPlayerDom,videoCatalogItems,videoAngleLabel,videoStatusText,videoCategoryPath,videoItemText,videoLicenseLine,videoRateLabel,VIDEO_ANGLE_LABELS,VIDEO_RATES,rmNutrition,nutritionPanelDom,nutritionCardDom,nutritionOptionDom,nutritionPrefDom,nutritionTimingLabel,nutritionDietLabel,nutritionClimateLabel,nutritionAllergenText,nutritionRefLine,SHARE_CARD_NOTICE,shareCardSourceLabel,shareCardFilename,shareCardAltText,shareCardEntryDom,shareCardPreviewDom,rmWireShareCard,rmModuleOn,rmSetModules};}

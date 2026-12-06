@@ -59,6 +59,10 @@ def register_running(app, data_dir='data', limiter=None):
     app.config.setdefault('TRAINING_PLAN_ENABLED', os.environ.get('TRAINING_PLAN_ENABLED') == '1')
     # P3 缺口批切片⑩：佳明数据导出 ZIP 全量导入（含 GPS），默认关＝零行为变化。
     app.config.setdefault('GARMIN_ZIP_IMPORT_ENABLED', os.environ.get('GARMIN_ZIP_IMPORT_ENABLED') == '1')
+    # r40：CRC 不符 FIT 的显式容错重导（ZIP 后台导入任务内，判据见 garmin_zip_import.py 注释块）。
+    # 默认关＝CRC 拒绝口径与基线逐字节相同；env 值严格 '1' 才开，开时仍四关全过才入库＋可见标记。
+    app.config.setdefault('FIT_CRC_TOLERANT_IMPORT_ENABLED',
+                          os.environ.get('FIT_CRC_TOLERANT_IMPORT_ENABLED') == '1')
     # 实例急停由启动环境决定，不能从 owner 设置解除。
     app.config['POSE_AI_DISABLED'] = os.environ.get('POSE_AI_DISABLED') == '1'
     # P3 缺口批切片⑧：入门动作视频库（只读零拷贝、授权元数据、到期自动下架），默认关＝零行为变化。

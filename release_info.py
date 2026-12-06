@@ -1,5 +1,7 @@
 """Single application capability/version source, not a science validation claim."""
-VERSION = '2.29.0'
+VERSION = '2.30.0'
+# 本发行内容源提交（票 A 钉 c3bfa4e；历史教训：此字段绝不允许 HEAD/占位符）。
+SOURCE_COMMIT = 'c3bfa4e'
 CAPABILITIES = {
     'measurement_revision': 'unscored-2d-v1',
     'subject_selection_mode': 'automatic_primary_runner',
@@ -125,5 +127,10 @@ CAPABILITIES = {
     'optional_module_request_gate': 'presentation-only',
     # r37：按个人阈值解释相邻完整周跑量增幅；既有 COACH_RULES_ENABLED 仅环境值 '1' 开启。
     'coach_focus': 'gated-default-off',
+    # r40 容错通道（2.30.0 发版钉键）：CRC 不符 FIT 显式容错重导，仅 ZIP 后台导入任务内生效；
+    # env 严格 '1' 门控 FIT_CRC_TOLERANT_IMPORT_ENABLED，默认关＝基线严格拒绝口径逐字不变
+    # （四关判据见 running/garmin_zip_import.py）。与其他门控键不同，/api/health 的该值随旗标
+    # 运行时呈 enabled／gated-default-off（app.py health_check）；关态输出与本静态值逐字节一致。
+    'fit_crc_tolerant': 'gated-default-off',
 }
 NOTICE = '仅描述二维几何，不输出总分、等级、触地结论或训练诊断。覆盖率不是准确率。'

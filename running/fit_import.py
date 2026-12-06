@@ -114,9 +114,14 @@ def _fit_laps(messages):
     return laps
 
 
-def parse_fit(data):
-    """既有摘要契约不变（返回 summary dict），且与基线做完全相同的工作——不扫 Lap 消息。"""
-    return _parse_fit(data, False)[0]
+def parse_fit(data, crc_tolerant=False):
+    """既有摘要契约不变（返回 summary dict），且与基线做完全相同的工作——不扫 Lap 消息。
+
+    r40：`crc_tolerant=True` 仅跳过尾部 CRC 校验（check_crc=False），其余管道逐字不变；
+    默认 False＝调用序列与基线完全一致。只有 ZIP 导入的显式容错通道
+    （FIT_CRC_TOLERANT_IMPORT_ENABLED 门内，且已通过结构＋自洽预检）才传 True。
+    """
+    return _parse_fit(data, False, crc_tolerant=crc_tolerant)[0]
 
 
 def parse_fit_elevation(data):
@@ -128,20 +133,27 @@ def parse_fit_elevation(data):
     return _parse_fit(data, False, True)
 
 
-def parse_fit_with_laps(data, want_elevation=False):
+def parse_fit_with_laps(data, want_elevation=False, crc_tolerant=False):
     """返回 (摘要 dict, 圈列表)：一次解析同时拿到两者，不把同一文件读两遍。
 
     无 Lap 消息 → []（诚实空，不造数）。摘要键与异常文案口径与 parse_fit 完全一致。
     r25：`want_elevation=True` 时摘要多一个 `elevation_gain_m` 键（默认 False＝键不存在）。
+    r40：`crc_tolerant` 同 `parse_fit`——默认 False＝基线行为，仅旗标门内容错通道传 True。
     """
-    return _parse_fit(data, True, want_elevation)
+    return _parse_fit(data, True, want_elevation, crc_tolerant=crc_tolerant)
 
 
-def _parse_fit(data, want_laps, want_elevation=False):
+def _parse_fit(data, want_laps, want_elevation=False, *, crc_tolerant=False):
+    # r40：crc_tolerant 为仅关键字参数——位置默认元组保持 (False,)，r25 proof
+    # （proof_flags_off_zero_behavior.py:432）钉的「want_elevation 是唯一默认 False 出参」
+    # 语义不变；容错开关只能显式关键字传入（调用点全部关键字，误用不可能静默发生）。
     if not data or len(data) > MAX_FIT_BYTES:
         raise ValueError('FIT 文件为空或超过 10 MB')
     try:
-        fit = FitFile(io.BytesIO(data), check_crc=True)
+        # r40：默认 check_crc=True＝基线逐字节不变；crc_tolerant 只可能来自
+        # garmin_zip_import 的 FIT_CRC_TOLERANT_IMPORT_ENABLED 门（预检已保证
+        # 单 session＋start_time＋距离/时长自洽），结构损坏在此仍会抛异常 fail-closed。
+        fit = FitFile(io.BytesIO(data), check_crc=not crc_tolerant)
         # Parse entire stream, including trailing CRC, before accepting any session.
         messages = list(fit.get_messages())
         sessions = [m.get_values() for m in messages if m.name == 'session']

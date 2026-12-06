@@ -107,7 +107,7 @@ check('health_shards 表存在（additive）', hs_exists is not None)
 check('health_shards 表为空（零写入）', hs_count == 0, 'count=%d' % hs_count)
 
 # 6) 版本/能力
-check('VERSION 2.29.0', VERSION == '2.29.0', VERSION)
+check('VERSION 2.30.0', VERSION == '2.30.0', VERSION)
 check('CAPABILITIES 含 r24 扩围＋r25 海拔标记（均无新旗标）',
       CAPABILITIES.get('lap_backfill_legacy_scope') == 'additive-no-new-flag'
       and CAPABILITIES.get('elevation_backfill') == 'additive-no-new-flag',
@@ -547,7 +547,7 @@ check('r27 开态：lap 行数值不变（distance_m=150.0）',
       _hyg_on_laps[2]['distance_m'] == 150.0, str(_hyg_on_laps[2]['distance_m']))
 
 # 版本与能力
-check('r27 VERSION==2.29.0', VERSION == '2.29.0', VERSION)
+check('r27 VERSION==2.30.0', VERSION == '2.30.0', VERSION)
 check('r27 CAPABILITIES 含 lap_hygiene:gated-default-off',
       CAPABILITIES.get('lap_hygiene') == 'gated-default-off',
       str(CAPABILITIES.get('lap_hygiene')))
@@ -559,6 +559,17 @@ _hyg_both_off_keys = set(_r_hyg_both_off.json.keys())
 check('r27 双关态：响应键集＝基线（无 laps_enabled、无 lap_hygiene）',
       'laps_enabled' not in _hyg_both_off_keys and 'lap_hygiene' not in _hyg_both_off_keys,
       'keys=%s' % sorted(_hyg_both_off_keys))
+
+# ── r41（2.30.0 发版票 A）：版本钉＋新能力 fit_crc_tolerant 静态声明钉 ──
+from release_info import SOURCE_COMMIT  # noqa: E402
+check('r41 VERSION==2.30.0', VERSION == '2.30.0', VERSION)
+check('r41 SOURCE_COMMIT==c3bfa4e（实值短 sha，非 HEAD/占位符）', SOURCE_COMMIT == 'c3bfa4e', SOURCE_COMMIT)
+check('r41 CAPABILITIES 含 fit_crc_tolerant:gated-default-off',
+      CAPABILITIES.get('fit_crc_tolerant') == 'gated-default-off',
+      str(CAPABILITIES.get('fit_crc_tolerant')))
+# 端点级动态态（health 随旗标 enabled／gated-default-off）由
+# tests/running/test_release_2300_capability.py（pytest 层）与发版关态差分钉死；
+# 本脚本不导入 app.py（P1 preview 层），维持既有隔离口径。
 
 failed = [n for n, ok, _ in results if not ok]
 print('\n=== SUMMARY: %d/%d passed ===' % (len(results) - len(failed), len(results)))

@@ -6,6 +6,7 @@ C.3 字段级并发合并收尾至活动表：PATCH /activities/<id>（手工更
 解析与 409 组装复用 running/merge_protocol.py（journal/gear/activities 单一实现源）；
 版本历史仍由既有 /activities/<id>/revisions（activity_revisions）承载。
 """
+import os
 import re
 from datetime import date
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -356,7 +357,11 @@ def make_blueprint(store):
             return jsonify(error='已有导入任务进行中，请完成后再试'), 409
         flags = {'track': current_app.config['TRACK_MAP_ENABLED'],
                  'facets': current_app.config['FACET_CHARTS_ENABLED'],
-                 'zones': current_app.config['ZONES_ENABLED']}
+                 'zones': current_app.config['ZONES_ENABLED'],
+                 # r40：CRC 容错重导旗标（默认关＝关态 import_one 执行路径与基线逐字节相同）。
+                 'fit_crc_tolerant': bool(current_app.config.get(
+                     'FIT_CRC_TOLERANT_IMPORT_ENABLED',
+                     os.environ.get('FIT_CRC_TOLERANT_IMPORT_ENABLED') == '1'))}
         job_id = start_import_job(store, uid, raw, flags, max_bytes=max_bytes)
         return jsonify(job_id=job_id), 202
 

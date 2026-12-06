@@ -229,7 +229,7 @@ def parse_tcx(data):
     return summary, laps
 
 
-def parse_upload(filename, data, want_elevation=False):
+def parse_upload(filename, data, want_elevation=False, crc_tolerant=False):
     """扩展名优先、内容兜底分发：.fit → 既有 FIT 摘要；.gpx/.tcx → 轨迹摘要；
     未知扩展名嗅探 XML 内容（<gpx / <TrainingCenterDatabase）。
     返回 (activity_dict, laps)。解析失败抛 ValueError（安全文案，不回显原始字节）。
@@ -241,14 +241,18 @@ def parse_upload(filename, data, want_elevation=False):
     本函数同时服务普通文件上传（routes.import_activity）与 ZIP 导入，
     这两处一律走默认值，故关态执行的调用序列与基线逐字相同。
     GPX 的海拔来自 `parse_gpx` 既有算法（本片不动），TCX 恒 None。
+    r40：`crc_tolerant=True` 仅透传给 FIT 分支（默认 False＝调用逐字与基线相同）。
+    只有 ZIP 导入容错通道（FIT_CRC_TOLERANT_IMPORT_ENABLED 门内、预检通过）才传 True；
+    GPX/TCX 无 CRC 概念，参数被忽略。
     """
     name = (filename or '').lower()
     if name.endswith('.fit'):
         if want_elevation and not laps_import_on():
             return parse_fit_elevation(data)
         if laps_import_on():
-            return parse_fit_with_laps(data, want_elevation=want_elevation)
-        return parse_fit(data), []
+            return parse_fit_with_laps(data, want_elevation=want_elevation,
+                                        crc_tolerant=crc_tolerant)
+        return parse_fit(data, crc_tolerant=crc_tolerant), []
     if name.endswith('.gpx'):
         return parse_gpx(data)
     if name.endswith('.tcx'):

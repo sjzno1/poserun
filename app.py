@@ -120,6 +120,8 @@ app.config['SUBTYPE_BACKFILL_ENABLED'] = os.environ.get('SUBTYPE_BACKFILL_ENABLE
 app.config['GARMIN_HEALTH_SHARDS_ENABLED'] = os.environ.get('GARMIN_HEALTH_SHARDS_ENABLED') == '1'
 # P3 缺口批切片⑩：佳明数据导出 ZIP 全量导入（含 GPS），默认关＝零行为变化。
 app.config['GARMIN_ZIP_IMPORT_ENABLED'] = os.environ.get('GARMIN_ZIP_IMPORT_ENABLED') == '1'
+# r40：CRC 不符 FIT 的显式容错重导（仅 ZIP 后台导入任务内生效），默认关＝零行为变化。
+app.config['FIT_CRC_TOLERANT_IMPORT_ENABLED'] = os.environ.get('FIT_CRC_TOLERANT_IMPORT_ENABLED') == '1'
 # P3 缺口批切片⑧：入门动作视频库（只读零拷贝、授权元数据＋到期自动下架），默认关＝零行为变化。
 app.config['VIDEO_LIBRARY_ENABLED'] = os.environ.get('VIDEO_LIBRARY_ENABLED') == '1'
 # P3 缺口批切片⑨（营养）：长跑补给与饮水卡（确定性规则内容＋本人偏好过滤），默认关＝零行为变化。
@@ -456,7 +458,12 @@ def health_check():
         'status': 'healthy',
         'service': 'PoseRun Analyzer',
         'version': VERSION,
-        'capabilities': CAPABILITIES,
+        'capabilities': {**CAPABILITIES,
+                         # 2.30.0（票 A）：容错通道能力随旗标运行时呈现——关态值＝静态声明
+                         # 'gated-default-off'（输出逐字节不变），仅 env 严格 '1'（app.py 接线
+                         # 同源）呈 'enabled'。health 表须能区分开关态（r41 交卷规格）。
+                         'fit_crc_tolerant': ('enabled' if app.config.get('FIT_CRC_TOLERANT_IMPORT_ENABLED')
+                                              else 'gated-default-off')},
         'pose_backend': _pose_analyzer_mod.LAST_POSE_BACKEND,
         'analysis_scope': SCOPE,
         'target_selection_supported': False,
