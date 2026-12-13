@@ -11,6 +11,20 @@ let authToken = localStorage.getItem('poserun_token') || null;
 let authUser = null;
 try { authUser = JSON.parse(localStorage.getItem('poserun_user') || 'null'); } catch (e) { authUser = null; }
 
+// 跑步活动与同步时间沿用周报的用户时区；日历日（如周起点）不作时区转换。
+function rmLocalTime(iso, dateOnly = false) {
+    if (!iso || !Number.isFinite(Date.parse(iso))) return '未知';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+    const zone = authUser && localStorage.getItem('running.week-zone.' + authUser.id);
+    const options = {timeZone: zone || 'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
+        weekday:'short', hour:'2-digit', minute:'2-digit', hourCycle:'h23'};
+    let fmt;
+    try { fmt = new Intl.DateTimeFormat('zh-CN', options); }
+    catch (e) { fmt = new Intl.DateTimeFormat('zh-CN', {...options, timeZone:'Asia/Shanghai'}); }
+    const p = Object.fromEntries(fmt.formatToParts(new Date(iso)).map(x => [x.type, x.value]));
+    return dateOnly ? `${p.year}-${p.month}-${p.day}` : `${p.month}-${p.day} ${p.weekday} ${p.hour}:${p.minute}`;
+}
+
 // ===== 带鉴权的 fetch 封装 =====
 async function apiFetch(url, options) {
     options = options || {};
@@ -75,7 +89,7 @@ function buildShell() {
         ['home', '/', '总览', 'fa-running', '跑步管理'],
         ['activities', '/activities.html', '活动', 'fa-history', '跑步管理'],
         ['garmin', '/garmin.html', '佳明连接', 'fa-link', '跑步管理'],
-        ['settings', '/settings.html', '外观设置', 'fa-user-edit', '系统'],
+
         ['upload', '/upload.html', '跑姿分析', 'fa-upload', '分析'],
         ['results', '/results.html', '分析结果', 'fa-chart-line', '分析'],
         ['camera', '/camera.html', '摄像头预览', 'fa-video', '分析'],
@@ -87,6 +101,7 @@ function buildShell() {
         ['nutrition', '/nutrition', '补给与饮水', 'fa-list-alt', '数据'],
         ['profile', '/profile.html', '跑者画像', 'fa-user-edit', '数据'],
         ['training', '/training.html', '训练联动', 'fa-link', '数据'],
+        ['settings', '/settings.html', '外观设置', 'fa-user-edit', '系统'],
         ['users', '/users.html', '人员管理', 'fa-users-cog', '系统'],
         ['logs', '/logs.html', '操作日志', 'fa-list-alt', '系统'],
     ];
@@ -665,6 +680,11 @@ function initApp() {
     if (typeof exportToCsv === 'function') bind('exportCsvBtn', 'click', exportToCsv);
     if (typeof exportToJson === 'function') bind('exportJsonBtn', 'click', exportToJson);
 
+    restoreSession();
+}
+
+// 会话恢复：正常加载与 bfcache 复活（pageshow persisted）共用同一条链。
+function restoreSession() {
     if (authToken) {
         apiFetch('/api/auth/me').then(async function (resp) {
             if (resp.ok) {
@@ -678,12 +698,27 @@ function initApp() {
                 showAuthOverlay();
             }
         }).catch(function () {
-            clearSession();
+            // r45：请求被中断（bfcache 冻结时 in-flight fetch 被 abort、或网络抖动）
+            // 不等于会话失效。清掉令牌会把当前有效会话全局杀死（round-45/evidence/
+            // repro-diag.log：复活快照 30s 后 token=False、落登录面板终态）。
+            // 服务端仍会在下一次真实请求上判 401；此处只展示遮罩，不清存储。
             showAuthOverlay();
         });
     } else {
         showAuthOverlay();
     }
+}
+
+// r45：bfcache 复活不重跑 JS——若快照冻结在鉴权链中途，本页会停在未渲染终态。
+// 复活时从 localStorage 同步当前令牌并重跑会话恢复；persisted=false（普通加载/刷新）
+// 路径零改动。身份始终取当前存储会话，后退复活不会展示旧账号数据后不刷新。
+if (typeof window.addEventListener === 'function') {
+window.addEventListener('pageshow', function (event) {
+    if (!event.persisted) return;
+    const live = localStorage.getItem('poserun_token');
+    if (live && live !== authToken) authToken = live;
+    restoreSession();
+});
 }
 
 // 如果 DOM 已加载完成，立即初始化；否则等待 DOMContentLoaded

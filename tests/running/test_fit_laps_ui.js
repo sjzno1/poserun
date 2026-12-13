@@ -26,7 +26,7 @@ function makeEl(tag) {
     },
     replaceChildren(...nodes) { this.children = nodes; },
     addEventListener() {}, remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); },
-    querySelector(sel) { return this.children.find((c) => c && c.className && sel === '.rm-evidence' && c.className.includes('rm-evidence')) || null; },
+    querySelector(sel) { return this.children.find((c) => c && c.className && sel === ':scope > .rm-evidence' && c.className.includes('rm-evidence')) || null; },
     set textContent(v) { this._text = String(v); }, get textContent() { return this._text || ''; },
     classList: { add() {}, remove() {} },
   };
@@ -56,6 +56,7 @@ function harness(detail) {
   };
   sandbox.window.localStorage = sandbox.localStorage;
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(new URL('../../static/common.js',import.meta.url),'utf8').match(/function rmLocalTime[^]*?\n}/)[0], sandbox);
   vm.runInContext(running, sandbox, { filename: 'running.js' });
   return { sandbox, host, fields, els };
 }
@@ -97,7 +98,7 @@ test('开态：rmDetail 全链路渲染圈表，行数与列序＝源数据顺�
   assert.ok(table, '须有圈表');
   const head = table.children.find((c) => c.tagName === 'thead');
   assert.deepEqual(head.children[0].children.map((th) => th.textContent),
-    ['圈序号', '开始时间（UTC）', '距离（m）', '时长（s）', '配速', '平均心率（bpm）']);
+    ['圈序号', '开始时间', '距离（m）', '时长（s）', '配速', '平均心率（bpm）']);
   const body = table.children.find((c) => c.tagName === 'tbody');
   assert.equal(body.children.length, 3, '三圈三行（保序，不按距离/时间排序）');
   assert.deepEqual(body.children.map((tr) => tr.children[0].textContent), ['0', '1', '2']);
@@ -110,7 +111,7 @@ test('开态：圈值逐格等于源数据（不经服务端改写），配速�
   const body = panel.children.find((c) => c.className === 'rm-laps-table')
     .children.find((c) => c.tagName === 'tbody');
   assert.deepEqual(body.children[0].children.map((td) => td.textContent),
-    ['0', '2026-11-17T00:00:00+00:00', '1000', '300', '5′00″/km', '150']);
+    ['0', '11-17 周二 08:00', '1000', '300', '5′00″/km', '150']);
 });
 
 test('缺测诚实：无距离/无时长/无心率显示「—」，绝不用 0 或邻近圈插算', () => {
@@ -119,7 +120,7 @@ test('缺测诚实：无距离/无时长/无心率显示「—」，绝不用 0 
   const rows = panel.children.find((c) => c.className === 'rm-laps-table')
     .children.find((c) => c.tagName === 'tbody').children;
   assert.deepEqual(rows[1].children.map((td) => td.textContent),
-    ['1', '2026-11-17T00:05:00+00:00', '1000', '—', '—', '—'], '缺时长 → 时长/配速皆「—」');
+    ['1', '11-17 周二 08:05', '1000', '—', '—', '—'], '缺时长 → 时长/配速皆「—」');
   assert.deepEqual(rows[2].children.map((td) => td.textContent),
     ['2', '—', '—', '280', '—', '160'], '缺距离 → 配速「—」（不做推算）');
   assert.equal(sandbox.rmLapPaceText({ distance_m: null, duration_s: 300 }), '—');

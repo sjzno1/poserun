@@ -103,7 +103,7 @@ function tmPace(distanceM, durationS) {
     var secPerKm = durationS / (distanceM / 1000);
     var m = Math.floor(secPerKm / 60), s = Math.round(secPerKm % 60);
     if (s === 60) { m += 1; s = 0; }
-    return m + ':' + String(s).padStart(2, '0') + ' /km';
+    return m + '′' + String(s).padStart(2, '0') + '″/km';
 }
 
 function tmDuration(seconds) {
@@ -115,7 +115,7 @@ function tmDuration(seconds) {
 function tmSummary(activity) {
     var sourceMap = { gpx: 'GPX 导入', fit: 'FIT 导入', garmin: 'Garmin 同步', manual: '手工录入' };
     return {
-        date: String(activity.start_time || '').slice(0, 16).replace('T', ' '),
+        date: rmLocalTime(activity.start_time),
         distance: activity.distance_m != null ? (activity.distance_m / 1000).toFixed(2) + ' km' : '—',
         duration: tmDuration(activity.duration_s),
         pace: tmPace(activity.distance_m, activity.duration_s),

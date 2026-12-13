@@ -18,7 +18,7 @@ from .coach_rules import WEEKLY, coach_rules_on
 DELETION_ORDER = ('gear_activity', 'gear_default', 'journal_revisions', 'laps',
                   'activity_tracks', 'activity_metrics', 'saved_routes', 'zone_thresholds',
                   'training_plan', 'garmin_import_jobs', 'video_asset', 'nutrition_pref',
-                  'health_shards',
+                  'health_shards', 'advice_ack',
                   'activities', 'activity_revisions', 'gear', 'journal',
                   'garmin_connection', 'sync_state')
 
@@ -55,6 +55,13 @@ def register_running(app, data_dir='data', limiter=None):
     app.config.setdefault('GARMIN_HEALTH_SHARDS_ENABLED', os.environ.get('GARMIN_HEALTH_SHARDS_ENABLED') == '1')
     # P3 缺口批切片⑦：规则模板训练建议（确定性纯规则，无模型/无 LLM），默认关。
     app.config.setdefault('TRAINING_ADVICE_ENABLED', os.environ.get('TRAINING_ADVICE_ENABLED') == '1')
+    # r42c：训练建议逐条「采纳/忽略/撤销」状态（唯一取值点 training_advice.advice_ack_on，
+    # 仿 coach_rules_on；启动旗标，同 app.py C.4 口径）。默认关＝零行为变化：/advice/ack 路由
+    # 不注册（该路径响应与基线逐字节一致，含方法失配默认面）、建议响应不新增任何键、
+    # 页面不渲染入口。
+    # advice_ack 表的 schema v19 迁移不受本旗标控制（升级无条件、功能行为有条件）。
+    app.config.setdefault('TRAINING_ADVICE_ACK_ENABLED',
+                          os.environ.get('TRAINING_ADVICE_ACK_ENABLED') == '1')
     # P3 缺口批切片⑨：可调整训练计划草案（确定性纯规则，复用负荷/周统计），默认关＝零行为变化。
     app.config.setdefault('TRAINING_PLAN_ENABLED', os.environ.get('TRAINING_PLAN_ENABLED') == '1')
     # P3 缺口批切片⑩：佳明数据导出 ZIP 全量导入（含 GPS），默认关＝零行为变化。
@@ -199,8 +206,10 @@ def register_running(app, data_dir='data', limiter=None):
         # C.2 急停：POSE_AI_DISABLED 优先于一切旗标（急停时入口不渲染＋路由拒绝）。
         if app.config['POSE_AI_DISABLED'] or not app.config['TRAINING_ADVICE_ENABLED']:
             abort(404)
+        from .training_advice import advice_ack_on
         return pages.get_template('training-advice.html').render(show_link=module_enabled('zones'),
-            coach=coach_rules_on(app), default_pct=WEEKLY['default'])
+            coach=coach_rules_on(app), default_pct=WEEKLY['default'],
+            ack=(not app.config['POSE_AI_DISABLED']) and advice_ack_on(app))
 
     @app.get('/videos')
     def videos_page():
@@ -228,7 +237,8 @@ def register_running(app, data_dir='data', limiter=None):
             response.headers['Cache-Control'] = 'private, no-store'
         return response
 
-    bp = make_blueprint(store)
+    from .training_advice import advice_ack_on as _ack_on
+    bp = make_blueprint(store, ack_enabled=_ack_on(app))
     if limiter is not None:
         limiter.limit('60 per minute')(bp)
     app.register_blueprint(bp)

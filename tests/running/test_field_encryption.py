@@ -3,6 +3,7 @@
 """
 import json
 import os
+import re
 import sqlite3
 import pytest
 from cryptography.fernet import Fernet, InvalidToken
@@ -442,3 +443,112 @@ def test_whole_db_file_has_no_plaintext(store_enc):
     assert (secret + '-改').encode('utf-8') not in blob
     # 而本人读路径仍可正常解密（证明不是「写丢了」）
     assert store_enc.journal(1, j['id'])['private_notes'] == secret + '-改'
+
+# ── 11. 存量迁移工具（scripts/migrate_encrypt_journal.py，r54 票 A）───────────────
+# 三态里「on＋存量迁移」一条：干跑零写入、apply 幂等＋读一致、vacuum 清残留、
+# 换密钥 fail-closed。off（第 3 节）与 on 新写（第 1/9 节）由既有 26 例覆盖。
+
+def _load_migrator():
+    """按文件路径加载仓库内迁移脚本（scripts/ 不在包路径上，与生产调用方式一致）。"""
+    import importlib.util
+    from pathlib import Path as _P
+    root = _P(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location(
+        'migrate_encrypt_journal', root / 'scripts' / 'migrate_encrypt_journal.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _seed_legacy(tmp_path):
+    """旗标关闭态经真实代码路径写入存量：2 行有私记（含 JSON 转义字符）、1 行无私记、
+    1 条修订快照（明文）。返回 (db, 活行id, 转义行id, 快照迁移前明文, 活行迁移前明文)。"""
+    os.environ['GARMIN_KEY_SECRET'] = Fernet.generate_key().decode('ascii')
+    running_store.FIELD_ENCRYPTION_ENABLED = False
+    db = tmp_path / 'legacy.db'
+    store = RunningStore(db)
+    j1 = store.add_journal(1, dict(entry_date='2026-12-18', body='v1',
+                                   private_notes='存量明文-A-中文'))
+    j2 = store.add_journal(1, dict(entry_date='2026-12-19', body='v2',
+                                   private_notes='存量"引号\\反斜杠"B'))
+    store.add_journal(1, dict(entry_date='2026-12-20', body='无私记行'))
+    snapshot_plain = j1['private_notes']
+    store.update_journal(1, j1['id'], dict(private_notes='迁移前活值-A'))
+    return db, j1['id'], j2['id'], snapshot_plain, '迁移前活值-A'
+
+
+def test_migrate_dry_run_zero_write(tmp_path):
+    """干跑＝默认模式：报告计数精确，库文件逐字节不变，且不得创建 field-vault 目录。"""
+    import hashlib
+    db, jid1, jid2, _, _ = _seed_legacy(tmp_path)
+    sha_before = hashlib.sha256(db.read_bytes()).hexdigest()
+    log = []
+    summary = _load_migrator().migrate(db, apply=False, out=log.append)
+    assert hashlib.sha256(db.read_bytes()).hexdigest() == sha_before
+    assert not (tmp_path / running_store.FIELD_VAULT_SUBDIR).exists()
+    assert summary['journal_total'] == 3 and summary['journal_plain'] == 2
+    assert summary['journal_empty'] == 1 and summary['journal_encrypted'] == 0
+    assert summary['rev_total'] == 1 and summary['rev_plain'] == 1
+    assert summary['pending_total'] == 3 and summary['mode'] == 'dry-run'
+    assert summary['key_backend'] == 'environment' and summary['key_roundtrip'] is True
+
+
+def test_migrate_apply_idempotent_and_read_identical(tmp_path):
+    """apply：磁盘全密文、本人读路径逐字节还原、幂等重跑零变化、备份 0600 存在。"""
+    db, jid1, jid2, snapshot_plain, live_plain = _seed_legacy(tmp_path)
+    mig = _load_migrator()
+    summary = mig.migrate(db, apply=True, out=[].append)
+    assert summary['rescan_pending'] == 0 and summary['readback_mismatch'] == []
+    assert summary['fail_closed'] is True
+    assert os.access(summary['backup'], os.R_OK)
+    assert re.fullmatch(r'legacy\.db\.bak-enc-\d{10}',
+                        os.path.basename(summary['backup']))
+    import stat
+    assert stat.S_IMODE(os.stat(summary['backup']).st_mode) == 0o600
+    # 磁盘原始值：两行活值都是密文，且不再等于迁移前明文（转义行专门覆盖）。
+    assert _read_raw_private_notes(db, jid1).startswith('enc:v1:')
+    raw2 = _read_raw_private_notes(db, jid2)
+    assert raw2.startswith('enc:v1:') and '存量"引号\\反斜杠"B' not in raw2
+    # 产品真实读路径（flag ON 双读）：活行与快照逐字节还原。
+    running_store.FIELD_ENCRYPTION_ENABLED = True
+    store = RunningStore(db)
+    assert store.journal(1, jid1)['private_notes'] == live_plain
+    assert store.journal(1, jid2)['private_notes'] == '存量"引号\\反斜杠"B'
+    revs = store.journal_revisions(1, jid1)
+    assert json.loads(revs[0]['prior_json'])['private_notes'] == snapshot_plain
+    # 幂等：重跑 apply 后扫描 pending=0，且各行密文字节保持第一次的形态（不二次加密）。
+    first = _read_raw_private_notes(db, jid1)
+    summary2 = mig.migrate(db, apply=True, out=[].append)
+    assert summary2['journal_plain'] == 0 and summary2['rev_plain'] == 0
+    assert summary2['journal_encrypted'] == 2 and summary2['rev_encrypted'] == 1
+    assert _read_raw_private_notes(db, jid1) == first
+    assert store.journal(1, jid1)['private_notes'] == live_plain
+
+
+def test_migrate_vacuum_clears_free_page_plaintext(tmp_path):
+    """--vacuum：库文件级扫描的迁移前明文残留必须归零，且读回仍逐字节一致。"""
+    db, jid1, jid2, snapshot_plain, live_plain = _seed_legacy(tmp_path)
+    summary = _load_migrator().migrate(db, apply=True, vacuum=True, out=[].append)
+    assert summary['residue_after_vacuum'] == 0
+    blob = db.read_bytes()
+    for plain in ('存量明文-A-中文', '迁移前活值-A', '存量"引号\\反斜杠"B'):
+        assert json.dumps(plain, ensure_ascii=False).encode('utf-8') not in blob
+        assert plain.encode('utf-8') not in blob
+    running_store.FIELD_ENCRYPTION_ENABLED = True
+    store = RunningStore(db)
+    assert store.journal(1, jid1)['private_notes'] == live_plain
+    assert json.loads(store.journal_revisions(1, jid1)[0]['prior_json']
+                      )['private_notes'] == snapshot_plain
+
+
+def test_migrate_wrong_key_fail_closed(tmp_path):
+    """迁移后换密钥：产品读路径必须抛错（fail-closed），绝不吐密文当明文。"""
+    db, jid1, _, _, _ = _seed_legacy(tmp_path)
+    _load_migrator().migrate(db, apply=True, out=[].append)
+    os.environ['GARMIN_KEY_SECRET'] = Fernet.generate_key().decode('ascii')
+    running_store.FIELD_ENCRYPTION_ENABLED = True
+    store = RunningStore(db)
+    with pytest.raises(ValueError, match='无法解密'):
+        store.journal(1, jid1)
+    with pytest.raises(ValueError, match='无法解密'):
+        store.journal_revisions(1, jid1)

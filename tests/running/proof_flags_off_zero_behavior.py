@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from flask import Flask, g  # noqa: E402
 from running import register_running  # noqa: E402
 from running.running_store import RunningStore  # noqa: E402
+from running.running_store import SCHEMA_VERSION  # noqa: E402  (r42c 断言同步)
 from release_info import VERSION, CAPABILITIES  # noqa: E402
 
 results = []
@@ -102,12 +103,12 @@ with store.conn() as conn:
     hs_exists = conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='health_shards'").fetchone()
     hs_count = conn.execute('SELECT COUNT(*) FROM health_shards').fetchone()[0]
-check('schema 已 v18', uv == 18, 'user_version=%d' % uv)
+check('schema 已 v%d' % SCHEMA_VERSION, uv == SCHEMA_VERSION, 'user_version=%d' % uv)
 check('health_shards 表存在（additive）', hs_exists is not None)
 check('health_shards 表为空（零写入）', hs_count == 0, 'count=%d' % hs_count)
 
 # 6) 版本/能力
-check('VERSION 2.30.0', VERSION == '2.30.0', VERSION)
+check('VERSION 2.31.4', VERSION == '2.31.4', VERSION)
 check('CAPABILITIES 含 r24 扩围＋r25 海拔标记（均无新旗标）',
       CAPABILITIES.get('lap_backfill_legacy_scope') == 'additive-no-new-flag'
       and CAPABILITIES.get('elevation_backfill') == 'additive-no-new-flag',
@@ -349,7 +350,7 @@ check('关态：laps 表仅 TCX 行（2 行），FIT 行仍 0', _n_tcx == 2, 'tc
 check('schema additive 红线：laps 表列集与基线逐字相同（本片未动 schema）',
       _lap_cols == ['user_id', 'activity_id', 'lap_index', 'start_time', 'distance_m',
                     'duration_s', 'avg_hr'], str(_lap_cols))
-check('schema 版本仍 v18（本片零迁移）', uv == 18, 'user_version=%d' % uv)
+check('schema 版本仍为当前 SCHEMA_VERSION（off 路径零额外迁移）', uv == SCHEMA_VERSION, 'user_version=%d' % uv)
 
 # === 8) r23 历史圈数补采 LAP_BACKFILL_ENABLED：关态＝端点 404、状态无新键、候选集从不被查询 ===
 from running import lap_backfill as _lb_mod  # noqa: E402
@@ -547,7 +548,7 @@ check('r27 开态：lap 行数值不变（distance_m=150.0）',
       _hyg_on_laps[2]['distance_m'] == 150.0, str(_hyg_on_laps[2]['distance_m']))
 
 # 版本与能力
-check('r27 VERSION==2.30.0', VERSION == '2.30.0', VERSION)
+check('r27 VERSION==2.31.4', VERSION == '2.31.4', VERSION)
 check('r27 CAPABILITIES 含 lap_hygiene:gated-default-off',
       CAPABILITIES.get('lap_hygiene') == 'gated-default-off',
       str(CAPABILITIES.get('lap_hygiene')))
@@ -560,16 +561,86 @@ check('r27 双关态：响应键集＝基线（无 laps_enabled、无 lap_hygien
       'laps_enabled' not in _hyg_both_off_keys and 'lap_hygiene' not in _hyg_both_off_keys,
       'keys=%s' % sorted(_hyg_both_off_keys))
 
-# ── r41（2.30.0 发版票 A）：版本钉＋新能力 fit_crc_tolerant 静态声明钉 ──
+# ── r41（2.30.0 发版票 A）：版本钉＋新能力 fit_crc_tolerant 静态声明钉；2.31.0／2.31.1／2.31.2 票 A 顺延 ──
 from release_info import SOURCE_COMMIT  # noqa: E402
-check('r41 VERSION==2.30.0', VERSION == '2.30.0', VERSION)
-check('r41 SOURCE_COMMIT==c3bfa4e（实值短 sha，非 HEAD/占位符）', SOURCE_COMMIT == 'c3bfa4e', SOURCE_COMMIT)
+check('r41 VERSION==2.31.4', VERSION == '2.31.4', VERSION)
+check('r41→r58 SOURCE_COMMIT==b6ed320（实值短 sha，非 HEAD/占位符）', SOURCE_COMMIT == 'b6ed320', SOURCE_COMMIT)
 check('r41 CAPABILITIES 含 fit_crc_tolerant:gated-default-off',
       CAPABILITIES.get('fit_crc_tolerant') == 'gated-default-off',
       str(CAPABILITIES.get('fit_crc_tolerant')))
+check('r42c CAPABILITIES 含 advice_ack:gated-default-off（2.31.0 发版钉键）',
+      CAPABILITIES.get('advice_ack') == 'gated-default-off',
+      str(CAPABILITIES.get('advice_ack')))
+check('r42c CAPABILITIES 键数 43（基线 42＋本票 1，键集漂移＝越界）',
+      len(CAPABILITIES) == 43, 'len=%d' % len(CAPABILITIES))
+# r47（2.31.1 票 A）：r45 会话恢复修复与 r46 flags 只读视图均不改能力键集，故 43 键
+# 与下方 off_caps 字节钉值原样有效；此处再钉一次，键数或字节动＝发版越界。
+check('r47 CAPABILITIES 键数仍 43（2.31.1 无新增能力键，flags 视图不占声明位）',
+      len(CAPABILITIES) == 43, 'len=%d' % len(CAPABILITIES))
 # 端点级动态态（health 随旗标 enabled／gated-default-off）由
 # tests/running/test_release_2300_capability.py（pytest 层）与发版关态差分钉死；
 # 本脚本不导入 app.py（P1 preview 层），维持既有隔离口径。
+
+import json
+
+# Captured from the 2.31.0 release tree's real /api/health with both flags unset
+# (= c18b783's 42-key off-state bytes + declared advice_ack addition, re-probed by
+# r41_health_probe.py on 2026-12-07); hash wire bytes, not a parsed/re-serialized
+# dict. Keep app imports out of the proof process.
+# 2.31.1（r47 票 A）：CAPABILITIES 键集与 app.py 的 capabilities 组装逐字节未动（r46 只新增
+# 与之并列的 flags 键），故此钉值有意不搬——G4 原样通过即「声明面零变化」的证据。
+tree = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+probe = subprocess.check_output([sys.executable, os.path.join(tree, 'tests/running/r41_health_probe.py'),
+                                 tree, '0'], text=True, timeout=180)
+off_hash = json.loads(probe.splitlines()[-1])['off_caps_sha256']
+check('coach off: /api/health capabilities bytes == 2.31.0 release pin',
+      off_hash == '605f8137295a8b349611708b73785d568f65563b121b8334eff7b5eceffaca90', off_hash)
+
+# ── r42c：TRAINING_ADVICE_ACK_ENABLED 默认关＝零行为变化（建议采纳/忽略/撤销切片） ──
+os.environ.pop('TRAINING_ADVICE_ACK_ENABLED', None)
+check('r42c flag TRAINING_ADVICE_ACK_ENABLED 默认关',
+      app.config['TRAINING_ADVICE_ACK_ENABLED'] is False, str(app.config.get('TRAINING_ADVICE_ACK_ENABLED')))
+# 关态 PUT /advice/ack＝端点未注册（开才注册，仿 C.4）：preview 静态兜底规则使 PUT 命中
+# 方法失配＝werkzeug 默认 405（Allow: GET, OPTIONS, HEAD）——与基线「从未注册该路由」逐字节一致。
+_r_ackoff = c.put('/api/running/advice/ack', json={'advice_id': '0123456789abcdef', 'state': 'dismissed'})
+check('r42c 关态：ack 端点不注册（方法失配默认面＝基线逐字节，HTML 非 JSON 错误体）',
+      _r_ackoff.status_code == 405 and (_r_ackoff.headers.get('Content-Type') or '').startswith('text/html')
+      and sorted((_r_ackoff.headers.get('Allow') or '').split(', ')) == ['GET', 'HEAD', 'OPTIONS'],
+      'status=%d ct=%s allow=%s' % (_r_ackoff.status_code, _r_ackoff.headers.get('Content-Type'),
+                                    _r_ackoff.headers.get('Allow')))
+check('r42c 关态：ack 端点响应体无本片错误文案',
+      '未启用' not in _r_ackoff.get_data(as_text=True))
+# 关态建议响应键集＝基线快照（顶层与逐条均零新增；上方已置 TRAINING_ADVICE_ENABLED=True）
+_r_adv_off = c.get('/api/running/training-advice?days=90')
+check('r42c 关态：建议响应顶层键集＝基线快照（逐键相等）',
+      _r_adv_off.status_code == 200 and sorted(_r_adv_off.json) == [
+          'advice', 'assumptions', 'days', 'disclaimer', 'explanation_version', 'generated_at',
+          'has_advice', 'no_data_text', 'recovery_context', 'rule_set_version', 'timezone'],
+      'keys=%s' % sorted(_r_adv_off.json))
+check('r42c 关态：逐条 advice 无 advice_id/ack_state 键',
+      all(set(a) == {'rule_id', 'severity', 'text', 'evidence', 'rule_set_version', 'why'}
+          for a in _r_adv_off.json.get('advice', [])),
+      'n=%d' % len(_r_adv_off.json.get('advice', [])))
+# 关态页面零渲染（复用既有 uid1，advice 旗标已开）
+_page_off = c.get('/training-advice')
+_page_off_html = _page_off.get_data(as_text=True)
+check('r42c 关态：建议页零 ack 痕迹（旗标符号/CSS 类/门控 include 均不渲染）',
+      _page_off.status_code == 200 and 'TA_ACK' not in _page_off_html
+      and 'ta-ack' not in _page_off_html and 'taAck' not in _page_off_html,
+      'status=%d' % _page_off.status_code)
+# schema v19：advice_ack 表无条件在位（additive），但关态零写入
+with store.conn() as conn:
+    _aa_row = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='advice_ack'").fetchone()
+    _aa_n = conn.execute('SELECT COUNT(*) FROM advice_ack').fetchone()[0]
+check('r42c schema v19：advice_ack 表在位（升级无条件，与旗标解耦）', _aa_row is not None)
+check('r42c 关态：advice_ack 零写入（端点被拒后仍空表）', _aa_n == 0, 'count=%d' % _aa_n)
+# 唯一取值点：env 仅 '1' 开
+from running.training_advice import advice_ack_on as _ack_on  # noqa: E402
+check('r42c 唯一取值点：env 未设/非 1 一律关，仅 \'1\' 开',
+      _ack_on(Flask('probe-env-off')) is False)
+os.environ['TRAINING_ADVICE_ACK_ENABLED'] = '1'
+check('r42c 唯一取值点：env \'1\' 才开', _ack_on(Flask('probe-env-on')) is True)
+os.environ.pop('TRAINING_ADVICE_ACK_ENABLED', None)
 
 failed = [n for n, ok, _ in results if not ok]
 print('\n=== SUMMARY: %d/%d passed ===' % (len(results) - len(failed), len(results)))

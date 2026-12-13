@@ -75,7 +75,7 @@ async function loadThresholds(){
 }
 function renderSummary(a){
   var dl=$('zoneSummary');dl.textContent='';
-  [['日期',(a.start_time||'').slice(0,10)],['距离',a.distance_m==null?'—':(a.distance_m/1000).toFixed(2)+' km'],['时长',znDuration(a.duration_s)],['来源',a.source||'—']].forEach(function(pair){
+  [['日期',rmLocalTime(a.start_time)],['距离',a.distance_m==null?'—':(a.distance_m/1000).toFixed(2)+' km'],['时长',znDuration(a.duration_s)],['来源',a.source||'—']].forEach(function(pair){
     var div=document.createElement('div');var dt=document.createElement('dt');dt.textContent=pair[0];
     var dd=document.createElement('dd');dd.textContent=pair[1];div.appendChild(dt);div.appendChild(dd);dl.appendChild(div);
   });

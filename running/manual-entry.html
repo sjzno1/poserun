@@ -61,7 +61,7 @@
   function formatPace(distanceM, durationS) {
     if (!(distanceM > 0) || !(durationS > 0)) return '';
     var seconds = Math.round(durationS * 1000 / distanceM);
-    return Math.floor(seconds / 60) + "'" + String(seconds % 60).padStart(2, '0') + '" /km';
+    return Math.floor(seconds / 60) + '′' + String(seconds % 60).padStart(2, '0') + '″/km';
   }
   function zoneOffsetMs(instant, zone) {
     try {
@@ -161,7 +161,7 @@
   }
   function fmtStart(iso) {
     try { return new Date(iso).toLocaleString('zh-CN', { timeZone: $('manualZone').value, dateStyle: 'medium', timeStyle: 'short' }); }
-    catch (err) { return iso; }
+    catch (err) { return '未知'; }
   }
   function fmtKm(m) { return m == null ? '距离缺测' : (m / 1000).toFixed(2) + ' km'; }
   function fmtMin(s) { return s == null ? '时长缺测' : (s / 60).toFixed(1) + ' 分钟'; }

@@ -17,6 +17,7 @@ from flask import Flask, g
 from running import register_running
 from running.load_analysis import build_load, interpret
 from running.running_store import RunningStore
+from running.running_store import SCHEMA_VERSION
 from running.training_advice import (
     RULE_SET_VERSION, DISCLAIMER, NO_DATA,
     ACWR_LIMIT, HIGH_INTENSITY_PCT_LIMIT, WEEKLY_INCREASE_LIMIT_PCT,
@@ -515,16 +516,18 @@ def test_schema_neutral_v8_no_new_tables(env):
     c = _login(app, 'u1')
     assert c.get('/api/running/training-advice').status_code == 200
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         tables = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
     assert 'training_advice' not in tables and 'advice' not in tables
     # training_plan 属切片⑨（计划草案）新增表，非建议切片引入；health_shards 属三连切片C 新增表
+    # advice_ack 属 r42c 建议采纳切片新增表（schema v19 additive，同 video_asset/nutrition_pref/
+    # health_shards 先例：additive 表片同步本硬编码集合，其余断言语义不动）
     expected = {'activities', 'garmin_connection', 'sync_state', 'activity_revisions',
                 'gear', 'gear_activity', 'gear_default', 'journal', 'journal_revisions',
                 'laps', 'activity_tracks', 'saved_routes', 'activity_metrics',
                 'zone_thresholds', 'training_plan', 'garmin_import_jobs', 'video_asset',
-                'nutrition_pref', 'health_shards'}
+                'nutrition_pref', 'health_shards', 'advice_ack'}
     assert tables == expected, f'表集合变化: {tables ^ expected}'
 
 

@@ -127,6 +127,9 @@ app.config['VIDEO_LIBRARY_ENABLED'] = os.environ.get('VIDEO_LIBRARY_ENABLED') ==
 # P3 缺口批切片⑨（营养）：长跑补给与饮水卡（确定性规则内容＋本人偏好过滤），默认关＝零行为变化。
 app.config['NUTRITION_ENABLED'] = os.environ.get('NUTRITION_ENABLED') == '1'
 from running import register_running
+from running.coach_rules import coach_rules_on
+# r46：能力面真话——/api/health 的 flags 运行态视图（只读，布尔＋变量名，无 env 值）。
+from running.flag_truth import runtime_flags
 running_store = register_running(app, data_dir=os.environ.get('POSERUN_DATA_DIR', 'data'), limiter=limiter)
 
 
@@ -155,7 +158,7 @@ def _audit_denied(resp):
         pass
     return resp
 
-# 数据自动备份（每日备份 data/ 到 reports/，保留最近 7 份）
+# 数据自动备份（启动新鲜短路＋每日循环；整包信封加密；加密件滚动保留，明文旧件人工批准清理）
 import backup as backup_mod
 
 
@@ -170,7 +173,19 @@ def _backup_audit(ok, info):
         print(f'[audit] 备份日志记录失败: {e}')
 
 
+def _backup_rotate_audit(deleted):
+    """轮转删除逐件入审计日志（后台线程，无请求上下文）"""
+    try:
+        for name in deleted:
+            audit_store.log('backup_rotate', target=name,
+                            detail=f'滚动保留：删除超额加密备份（保留最近 {backup_mod.KEEP} 份）',
+                            ip='system')
+    except Exception as e:
+        print(f'[audit] 轮转日志记录失败: {e}')
+
+
 backup_mod.audit_hook = _backup_audit
+backup_mod.rotate_audit_hook = _backup_rotate_audit
 
 
 # 级联：删除用户时同时清理其历史记录
@@ -454,16 +469,22 @@ def release_common_js():
 @app.route('/api/health', methods=['GET'])
 def health_check():
     """健康检查接口"""
+    capabilities = {**CAPABILITIES,
+                    # 2.30.0（票 A）：容错通道能力随旗标运行时呈现——关态值＝静态声明
+                    # 'gated-default-off'（输出逐字节不变），仅 env 严格 '1'（app.py 接线
+                    # 同源）呈 'enabled'。health 表须能区分开关态（r41 交卷规格）。
+                    'fit_crc_tolerant': ('enabled' if app.config.get('FIT_CRC_TOLERANT_IMPORT_ENABLED')
+                                         else 'gated-default-off'),
+                    'coach_focus': 'enabled' if coach_rules_on(app) else 'gated-default-off'}
     return jsonify({
         'status': 'healthy',
         'service': 'PoseRun Analyzer',
         'version': VERSION,
-        'capabilities': {**CAPABILITIES,
-                         # 2.30.0（票 A）：容错通道能力随旗标运行时呈现——关态值＝静态声明
-                         # 'gated-default-off'（输出逐字节不变），仅 env 严格 '1'（app.py 接线
-                         # 同源）呈 'enabled'。health 表须能区分开关态（r41 交卷规格）。
-                         'fit_crc_tolerant': ('enabled' if app.config.get('FIT_CRC_TOLERANT_IMPORT_ENABLED')
-                                              else 'gated-default-off')},
+        'capabilities': capabilities,
+        # r46：capabilities＝设计口径（发布声明），flags＝本实例运行态。逐项给
+        # effective on/off/n-a 与来源（env 变量名／代码常量／无开关），反向旗标（急停类）
+        # 按功能语义标注；映射由源码扫描推导，不另抄清单。
+        'flags': runtime_flags(CAPABILITIES, capabilities, app.config),
         'pose_backend': _pose_analyzer_mod.LAST_POSE_BACKEND,
         'analysis_scope': SCOPE,
         'target_selection_supported': False,

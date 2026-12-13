@@ -1,3 +1,13 @@
 data/
 __pycache__/
 *.pyc
+
+# 构建面防再引入（r48）：macOS 元数据不得进镜像。
+# AppleDouble 资源叉（`._*`）不是源码、且整份文件不是合法 UTF-8；r47 票 A 的候选镜像里
+# 存量 284 个 `._*`（其中 89 个 `._*.py`）被 flag_truth 的 `*.py` 扫描命中，把只读
+# `/api/health` 打成 500。应用侧已加容错，这里堵住增量入口（Dockerfile 与文件系统上下文
+# 的构建路径都吃这份名单；`git archive` 路径本就不产 AppleDouble，属无害冗余）。
+# 存量清洗需要一次全量重建（FROM 现役＋COPY 删不掉旧文件），另开卫生票，不阻塞本发版。
+._*
+__MACOSX/
+.DS_Store

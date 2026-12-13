@@ -21,9 +21,9 @@ def store(tmp_path):
 
 
 def test_schema_v9_additive_auto_sync_columns(store):
-    assert SCHEMA_VERSION == 18
+    assert SCHEMA_VERSION == 19
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         cols = {r[1] for r in conn.execute('PRAGMA table_info(sync_state)')}
     assert cols == {'user_id', 'last_run_at', 'status', 'error'} | set(NEW_COLUMNS)
 
@@ -44,7 +44,7 @@ def test_v8_to_v9_migration_keeps_existing_data(tmp_path):
         conn.execute('PRAGMA user_version = 8')
     again = RunningStore(db)  # v9 代码重开 v8 库：additive 补列，旧数据零丢失
     with again.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         cols = {r[1] for r in conn.execute('PRAGMA table_info(sync_state)')}
         assert set(NEW_COLUMNS) <= cols
         st = conn.execute('SELECT * FROM sync_state WHERE user_id=1').fetchone()
@@ -55,7 +55,7 @@ def test_v8_to_v9_migration_keeps_existing_data(tmp_path):
     # 幂等重跑：再次重开不报错、版本不变
     again2 = RunningStore(db)
     with again2.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
 
 def test_v13_to_v14_preserves_old_rows_and_is_idempotent(tmp_path):
     # The v13 pre-image is the populated v14 table minus its sole additive column.
@@ -77,7 +77,7 @@ def test_v13_to_v14_preserves_old_rows_and_is_idempotent(tmp_path):
     for _ in range(2):
         store = RunningStore(db)
         with store.conn() as conn:
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
             assert [row[0] for row in conn.execute("PRAGMA integrity_check")] == ["ok"]
             assert list(conn.execute("PRAGMA foreign_key_check")) == []
             migrated_info = tuple(tuple(row) for row in conn.execute("PRAGMA table_info(activities)"))

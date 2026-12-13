@@ -1,0 +1,86 @@
+{# r42c 训练建议「采纳/忽略/撤销」入口（TRAINING_ADVICE_ACK_ENABLED 开态专属，仿 coach-script.jinja 门控模式）。
+   旗标关：本文件整体不被 include，页面渲染与基线逐字节一致（零行为变化）。
+   渲染时序：本脚本在主脚本之后执行 → 包装全局 taRender，在每条建议卡尾追加
+   采纳/忽略按钮＋状态徽标＋撤销；主脚本一行未改（关/开两态基线装配同源）。
+   纪律同页面既有红线：createElement/textContent，禁 innerHTML、禁外链、不新增文案语义
+   （徽标/按钮字样为纯 UI 状态词，建议正文与算法完全不动）。 #}
+<script>
+'use strict';
+window.TA_ACK = true;
+// 纯函数：后端逐条 ack_state（adopted/dismissed/null）→ 徽标＋动作描述符；
+// 不触 DOM、不推断。C.2 硬契约：未处理态无徽标，只有采纳/忽略入口；撤销＝cleared（删状态行）。
+function taAckUi(state) {
+  if (state === 'adopted') {
+    return { badge: '已采纳', tone: 'ta-ack-adopted',
+      actions: [{ label: '忽略', next: 'dismissed' }, { label: '撤销', next: 'cleared' }] };
+  }
+  if (state === 'dismissed') {
+    return { badge: '已忽略', tone: 'ta-ack-dismissed',
+      actions: [{ label: '采纳', next: 'adopted' }, { label: '撤销', next: 'cleared' }] };
+  }
+  return { badge: null, tone: '',
+    actions: [{ label: '采纳', next: 'adopted' }, { label: '忽略', next: 'dismissed' }] };
+}
+// 卡尾装配：adviceList 子 li 与 payload.advice 同序渲染（主脚本 taRender 契约），逐条对齐追加。
+function taAckDecorate(payload) {
+  var items = (payload && payload.advice) || [];
+  var list = document.getElementById('adviceList');
+  var lis = list ? list.children : [];
+  for (var i = 0; i < items.length && i < lis.length; i++) {
+    var a = items[i];
+    if (!a || !a.advice_id) continue;
+    var ui = taAckUi(a.ack_state || null);
+    var wrap = document.createElement('p');
+    wrap.className = 'ta-ack';
+    if (ui.badge) {
+      var st = document.createElement('span');
+      st.className = 'ta-ack-badge ' + ui.tone;
+      st.textContent = ui.badge;
+      st.setAttribute('data-ack-state', a.ack_state);
+      wrap.append(st);
+    }
+    ui.actions.forEach(function (act) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ta-ack-btn';
+      btn.textContent = act.label;
+      btn.setAttribute('data-advice-id', a.advice_id);
+      btn.setAttribute('data-ack-next', act.next);
+      btn.addEventListener('click', function () { taAckPut(a.advice_id, act.next); });
+      wrap.append(btn);
+    });
+    lis[i].append(wrap);
+  }
+}
+// 状态写回（仅旗标开可达）。成功后整页重新生成（后端合入最新 ack_state）；
+// 失败只写状态行文案，不静默、不谎称已保存。
+async function taAckPut(adviceId, state) {
+  var status = document.getElementById('adviceStatus');
+  if (status) status.textContent = '正在保存该条建议的处理状态…';
+  var token = authToken;
+  try {
+    var r = await apiFetch('/api/running/advice/ack', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ advice_id: adviceId, state: state })
+    });
+    if (token !== authToken) return;
+    var d = await r.json().catch(function () { return {}; });
+    if (token !== authToken) return;
+    if (!r.ok) { if (status) status.textContent = d.error || '保存失败。'; return; }
+    taLoad();
+  } catch (e) {
+    if (token === authToken && status) status.textContent = '保存失败：' + e.message;
+  }
+}
+// 包装既有渲染：先原样渲染基线卡，再追加 ack 入口（主脚本零改动；node 裸加载时 taRender 未定义则跳过）。
+(function () {
+  if (typeof taRender === 'function') {
+    var orig = taRender;
+    taRender = function (payload) { orig(payload); taAckDecorate(payload); };
+  }
+})();
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { taAckUi, taAckDecorate };
+}
+</script>

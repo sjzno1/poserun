@@ -1,6 +1,8 @@
 """Real consumer restore drill: auth, history, uploads, reports, keyframes.
 Also proves backup exclusion safety (orphan job dirs, backup-prefix business
-files, symlink rejection). Isolated NAS container only; dummy data only."""
+files, symlink rejection) and the r56 envelope contract (encrypted output,
+decrypt-then-restore, wrong-key fail closed). Isolated NAS container only;
+dummy data only."""
 import json
 import os
 import sqlite3
@@ -48,11 +50,16 @@ def main():
     hist.register_upload('runner.mp4', user)
     hist.add_record(user=user, video_file='runner.mp4', report_file='runner.pdf',
                     keyframes_dir='session', score=None, metrics={'unscored': True})
+    from cryptography.fernet import Fernet
+    drill_key = os.environ.get('DRILL_BACKUP_KEY') or Fernet.generate_key().decode()
+    wrong_key = Fernet.generate_key().decode()
     env = {'POSERUN_CONSISTENCY_LOCK': str(tmp / 'gate.lock'),
            'POSERUN_DATA_DIR': str(tmp / 'data'),
            'POSERUN_UPLOADS_DIR': str(tmp / 'uploads'),
            'POSERUN_REPORTS_DIR': str(tmp / 'reports'),
-           'POSERUN_BACKUP_DIR': str(tmp / 'archives')}
+           'POSERUN_BACKUP_DIR': str(tmp / 'archives'),
+           # 固定测试密钥（信封加解密两侧同钥；与生产密钥体系无关）。
+           'GARMIN_KEY_SECRET': drill_key}
     with patch_env(env):
         # backup.py binds directories at import time: import/reload INSIDE env.
         import importlib
@@ -60,7 +67,22 @@ def main():
         importlib.reload(backup)
         ok, out = backup.run_backup()
         assert ok, out
-    with tarfile.open(out) as t:
+        assert out.endswith('.tar.gz.enc'), out
+        assert open(out, 'rb').read(8) == b'PRBENC1\n', '磁盘首 8 字节必须为信封魔数（非 gzip 明文）'
+        st = backup.status()
+        assert [b for b in st['backups'] if b['file'].endswith('.enc')][0]['encrypted'] is True
+        # 错钥负证：换钥解密必须失败且目标不留半档（fail-closed，票面红线）。
+        wrong = dict(env, GARMIN_KEY_SECRET=wrong_key)
+        with patch_env(wrong):
+            try:
+                backup.decrypt_tar_gz(out, str(tmp / 'should-not-exist.tar.gz'))
+                raise AssertionError('错钥解密竟然成功 = fail-open')
+            except ValueError:
+                pass
+        assert not (tmp / 'should-not-exist.tar.gz').exists()
+        plain = str(tmp / 'plain.tar.gz')
+        backup.decrypt_tar_gz(out, plain)
+    with tarfile.open(plain) as t:
         names = set(t.getnames())
         for required in ('data/auth.db', 'data/history.db', 'data/.auth_secret',
                          'uploads/runner.mp4', 'uploads/_backup_data_important.txt',

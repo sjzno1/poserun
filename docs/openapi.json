@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "poseRun Running Management API",
-    "version": "2.22.0",
+    "version": "2.31.4",
     "description": "Running management system. Session security is a documentation placeholder. This spec is generated from the live Flask application route table (app.url_map.iter_rules); it documents paths, methods, and parameters only — no response schemas or example data are provided."
   },
   "paths": {
@@ -641,7 +641,7 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Successful response"
+            "description": "Successful response. Body keys: status, service, version, capabilities, flags, pose_backend, analysis_scope, target_selection_supported, subject_selection_mode, subject_tracking_revision, features. ``capabilities`` is the release declaration (design defaults and gating), not the runtime state of this instance: a capability gated by an environment switch keeps its declared value after the switch is turned on. ``flags`` (added in 2.31.0 line, r46 slice) is the read-only runtime view of the same surface: ``summary`` counts, ``mismatch`` and ``distorted`` capability lists, ``by_capability`` per capability with declared / presented / effective (on, off or n/a) / source (env, code-constant, no-switch, offline-tool, declaration-label, unresolved) / env / related_env / polarity / on_value, and ``by_env`` per switch with effective / polarity (enable-when-set, disable-when-on, value-switch) / default_on / values / owners. It carries booleans and environment variable names only — never values, and never credential-named variables. The capability-to-switch mapping is derived from the product source scan in ``running/flag_truth.py`` plus the declaration comments in ``release_info.py``; there is intentionally no second hand-maintained list, and ``tests/running/test_flag_truth.py`` fails if a gated declaration stops resolving to a switch that exists in code."
           }
         },
         "security": [

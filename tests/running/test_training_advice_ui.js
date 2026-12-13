@@ -55,6 +55,8 @@ function loadPageModule() {
   };
   sandbox.window.localStorage = sandbox.localStorage;
   vm.createContext(sandbox);
+  sandbox.authUser=null;
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../../static/common.js'),'utf8').match(/function rmLocalTime[^]*?\n}/)[0], sandbox);
   vm.runInContext(code, sandbox, { filename: 'training-advice.html:inline' });
   return { exports: sandbox.module.exports, els, onAuthReady: sandbox.window.onAuthReady };
 }

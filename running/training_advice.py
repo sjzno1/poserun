@@ -18,7 +18,12 @@
   （[-2] vs [-3]，周一边界、北京时区），本周进行中不参与；缺距离/缺活动/上周为 0 → 跳过。
 
 schema 中性：建议由现有数据即时计算，不新增表、不持久化（schema 保持 v8）。
+r42c 起本模块文件末尾追加建议采纳切片的两个纯辅助（advice_ack_on/advice_id），
+上方规则算法与文案一字未动；采纳状态存 advice_ack 表（schema v19），读写经旗标门控。
 """
+import hashlib
+import json
+import os
 from datetime import datetime, timedelta, timezone
 
 from .load_analysis import build_load
@@ -215,3 +220,36 @@ def training_advice(store, uid, days=90, today=None, profile=None, now=None, *, 
         result['coach_focus'] = coach_focus(store, uid, now_dt.astimezone(_BJT).date(), threshold)
     result['generated_at'] = datetime.now(timezone.utc).isoformat()
     return result
+
+
+# ---- r42c 建议采纳/忽略（最小垂直切片；不触碰上方规则算法与文案） ----
+
+def advice_ack_on(app):
+    """全仓唯一旗标取值点 TRAINING_ADVICE_ACK_ENABLED：env 仅 '1' 开、默认关。
+
+    与 coach_rules.coach_rules_on 同款判定：config 未注入时回退读 env（严格 '1'）；
+    config 值接受 True/int 1/字符串 '1'，其余一律 False。schema v19 迁移不受本旗标
+    控制（升级无条件、功能行为有条件），只有建议响应合入 ack_state 与 /advice/ack
+    读写路径检查本函数。"""
+    if 'TRAINING_ADVICE_ACK_ENABLED' not in app.config:
+        return os.environ.get('TRAINING_ADVICE_ACK_ENABLED') == '1'
+    value = app.config['TRAINING_ADVICE_ACK_ENABLED']
+    return value is True or (type(value) is int and value == 1) or (type(value) is str and value == '1')
+
+
+ADVICE_ID_FIELDS = ('rule_id', 'rule_set_version', 'text', 'evidence')
+ADVICE_ID_LENGTH = 16
+
+
+def advice_id(item):
+    """单条建议的稳定标识（纯函数，同输入同 today 参数下跨进程/重启不变）。
+
+    载荷＝_item() 实际输出中的确定性字段（rule_id/rule_set_version/text/evidence，
+    见上方 _item），按固定字段序 json.dumps（sort_keys、紧凑分隔符、ensure_ascii）后
+    取 sha256 十六进制前 16 位。刻意不含 generated_at/why/ack_state 等非确定或后加键：
+    建议是即时计算不落表的，采纳状态只锚定「规则＋证据载荷」本身；数据窗口或文案变
+    → id 变 → 旧状态不误挂到新建议上（宁可显示未处理，不谎称已批准）。"""
+    payload = json.dumps([[name, item.get(name)] for name in ADVICE_ID_FIELDS],
+                         sort_keys=True, separators=(',', ':'), ensure_ascii=True,
+                         default=repr)
+    return hashlib.sha256(payload.encode('utf-8')).hexdigest()[:ADVICE_ID_LENGTH]

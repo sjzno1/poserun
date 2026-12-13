@@ -74,14 +74,16 @@
                         </p>
                         <div id="backupWarn"></div>
                         <div id="backupLast" class="small mb-2 text-muted">加载中...</div>
+                        <div class="table-responsive">
                         <table class="table table-sm align-middle mb-0">
                             <thead class="table-light">
-                                <tr><th>备份文件</th><th>大小</th><th>时间</th></tr>
+                                <tr><th>备份文件</th><th>大小</th><th>时间</th><th>加密</th></tr>
                             </thead>
                             <tbody id="backupTbody">
-                                <tr><td colspan="3" class="text-center text-muted py-2">加载中...</td></tr>
+                                <tr><td colspan="4" class="text-center text-muted py-2">加载中...</td></tr>
                             </tbody>
                         </table>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -129,17 +131,18 @@
             try {
                 const resp = await apiFetch('/api/backup');
                 const data = await resp.json();
-                if (!resp.ok) { tbody.innerHTML = '<tr><td colspan="3" class="text-center text-danger">' + escapeHtml(data.error || '加载失败') + '</td></tr>'; return; }
+                if (!resp.ok) { tbody.innerHTML = '<tr><td colspan="4" class="text-center text-danger">' + escapeHtml(data.error || '加载失败') + '</td></tr>'; return; }
                 const last = data.last;
                 lastEl.textContent = last
                     ? (last.ok
                         ? '最近备份：成功 — ' + last.file + '（' + fmtSize(last.size) + '，' + last.at + '）'
                         : '最近备份：失败 — ' + (last.error || '未知错误') + '（' + last.at + '）')
                     : '暂无备份记录';
-                // 保留策略以后端 status() 为准（不自动删除，需人工审查）。
+                // 保留策略以后端 status() 为准（加密件滚动保留；明文旧件属人工批准清理面）。
                 const retEl = document.getElementById('backupRetention');
-                retEl.textContent = (data.retention === 'manual_review_no_automatic_deletion')
-                    ? '不自动删除旧备份，保留策略需人工审查。'
+                retEl.textContent = (typeof data.retention === 'string' && data.retention.indexOf('keep_last_') === 0)
+                    ? '备份整包加密存放；加密件自动保留最近 ' + (data.keep != null ? data.keep : '?')
+                      + ' 份，旧版明文包不自动删除（待人工批准清理）。'
                     : '保留策略：' + (data.retention || '未知');
                 // 下次每日备份预估 = 最新备份文件时间 + 24h（后端按 24h 循环；此为预估，非承诺）。
                 const warnBox = document.getElementById('backupWarn');
@@ -157,7 +160,7 @@
                         warnHtml += '<div class="small text-muted mb-2"><i class="fas fa-clock me-1"></i>下次每日备份预估：' + fmtTime(next) + '（按最近备份时间 + 24h 估算，实际以后端循环为准）</div>';
                     }
                 } else {
-                    warnHtml += '<div class="alert alert-warning py-2 small">尚无备份文件；服务启动时会执行首次备份。</div>';
+                    warnHtml += '<div class="alert alert-warning py-2 small">尚无备份文件；服务启动时若无新鲜备份将执行首次备份（重启短路窗口默认 6h 内不重做）。</div>';
                 }
                 if (last && last.ok === false) {
                     warnHtml += '<div class="alert alert-danger py-2 small">最近一次备份尝试失败：' + escapeHtml(last.error || '未知错误') + '</div>';
@@ -165,13 +168,16 @@
                 warnBox.innerHTML = warnHtml;
                 tbody.innerHTML = '';
                 if (!data.backups.length) {
-                    tbody.innerHTML = '<tr><td colspan="3" class="text-center text-muted py-2">暂无备份文件</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-2">暂无备份文件</td></tr>';
                     return;
                 }
                 data.backups.forEach(function (b) {
                     const tr = document.createElement('tr');
+                    const enc = b.encrypted !== false
+                        ? '<span class="badge bg-success">已加密</span>'
+                        : '<span class="badge bg-warning text-dark">明文·待清理</span>';
                     tr.innerHTML = '<td class="small">' + escapeHtml(b.file) + '</td>' +
-                        '<td>' + fmtSize(b.size) + '</td><td>' + escapeHtml(b.mtime) + '</td>';
+                        '<td>' + fmtSize(b.size) + '</td><td>' + escapeHtml(b.mtime) + '</td><td>' + enc + '</td>';
                     tbody.appendChild(tr);
                 });
             } catch (err) {

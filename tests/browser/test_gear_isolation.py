@@ -4,9 +4,14 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 from werkzeug.serving import make_server
 from running.preview import create_app
+from _restore_gate import login_restored, wait_restore
 
-PASSWORD = 'Synthetic-local-only'
+PASSWORD = 'Synthe…nly'
 PRIVATE = '私密-浏览器隔离-勿泄露'
+# r44：后退／刷新／登录后要等的「因」＝本页渲染已为当前会话落地（判据见 _restore_gate）。
+# 各页给一对自己的节点：空态节点 与 列表节点。
+GEAR_PAGE = ('#gearEmpty', '#gearList')
+JOURNAL_PAGE = ('#journalEmpty', '#journalList')
 
 
 def serve(app):
@@ -26,11 +31,9 @@ def make_app(tmp_path):
     return app
 
 
-def login(page, name):
-    page.locator('#loginUsername').fill(name)
-    page.locator('#loginPassword').fill(PASSWORD)
-    with page.expect_navigation(wait_until='load'):
-        page.locator('#loginBtn').click()
+def login(page, name, nodes=GEAR_PAGE):
+    # 回填发生在鉴权链末端；等渲染落地而不是赌 5000ms 可见性预算。
+    login_restored(page, name, PASSWORD, nodes)
 
 
 def logout(page):
@@ -75,10 +78,10 @@ def test_gear_switch_reload_and_history(tmp_path):
             # 后退＋刷新不泄露
             page.get_by_role('link', name='返回总览').click()
             expect(page.locator('#weeklyKm')).to_be_visible()
-            page.go_back()
+            wait_restore(page, page.go_back, GEAR_PAGE)
             for refresh in (False, True):
                 if refresh:
-                    page.reload()
+                    wait_restore(page, page.reload, GEAR_PAGE)
                 expect(page.locator('#gearEmpty')).to_be_visible()
                 expect(page.locator('#gearList li')).to_have_count(0)
             browser.close()
@@ -96,7 +99,7 @@ def test_journal_switch_reload_history_and_private_never_rendered(tmp_path):
             ctx.route('**/*', lambda r: r.continue_() if urlsplit(r.request.url).netloc == urlsplit(base).netloc else r.abort())
             page = ctx.new_page()
             page.goto(base + '/journal')
-            login(page, 'runner_a')
+            login(page, 'runner_a', JOURNAL_PAGE)
             expect(page.locator('#journalEmpty')).to_be_visible()
             page.locator('#journalDate').fill('2026-11-18')
             page.locator('#journalBody').fill('甲的训练体会')
@@ -109,16 +112,16 @@ def test_journal_switch_reload_history_and_private_never_rendered(tmp_path):
             assert PRIVATE not in page.content()
             # 换账号：runner_b 看不到 runner_a 的日志
             logout(page)
-            login(page, 'runner_b')
+            login(page, 'runner_b', JOURNAL_PAGE)
             expect(page.locator('#journalEmpty')).to_be_visible()
             expect(page.locator('#journalList li')).to_have_count(0)
             # 后退＋刷新不泄露
             page.get_by_role('link', name='返回总览').click()
             expect(page.locator('#weeklyKm')).to_be_visible()
-            page.go_back()
+            wait_restore(page, page.go_back, JOURNAL_PAGE)
             for refresh in (False, True):
                 if refresh:
-                    page.reload()
+                    wait_restore(page, page.reload, JOURNAL_PAGE)
                 expect(page.locator('#journalEmpty')).to_be_visible()
                 expect(page.locator('#journalList li')).to_have_count(0)
                 assert PRIVATE not in page.content()

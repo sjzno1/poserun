@@ -304,9 +304,9 @@ def _import(client, filename, data):
 
 def test_schema_v8_and_metrics_table(tmp_path):
     store = RunningStore(tmp_path / 'r.db')
-    assert SCHEMA_VERSION == 18
+    assert SCHEMA_VERSION == 19
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         cols = {r[1] for r in conn.execute('PRAGMA table_info(activity_metrics)')}
         assert {'user_id', 'activity_id', 'samples_json', 'sample_count', 'axis', 'created_at'} <= cols
 
@@ -329,7 +329,7 @@ def test_schema_v8_rollback_safe(tmp_path):
     got = store2.activity_metrics(uid, 1)
     assert got is not None and got['sample_count'] == 2
     with store2.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
 
 
 def test_import_persists_metrics_when_flag_on(env):

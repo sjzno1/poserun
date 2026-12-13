@@ -13,7 +13,7 @@
 预算仅在 harness 进程内放宽（一次性测量沙箱），绝不改仓库 config/生产预算。
 
 红线：零生产接触（不连 192.168.1.24）；本地 ultralytics CPU 推理；不读用户私密视频；
-      凭证不出本机。YOLO 走本机 CPU，与 6.4 oMLX 无关（oMLX 不能驱动 YOLO）；n/s=YOLO11-pose 档位，非 VLM。
+      凭证不出本机。YOLO 走本机 CPU，与 远端 oMLX 无关（oMLX 不能驱动 YOLO）；n/s=YOLO11-pose 档位，非 VLM。
 
 用法：
   python tools/form_ab_shadow/run_ab.py --manifest <fx>/samples_manifest.json \
@@ -319,7 +319,7 @@ def main():
             'min_visibility': MIN_VISIBILITY,
             'safety': {'production_contact': False, 'default_model_changed': False, 'private_video_used': False,
                        'inference': 'local ultralytics CPU',
-                       'note': 'YOLO 走本机 CPU，与 6.4 oMLX 无关；n/s=YOLO11-pose 档位，非 VLM'}}
+                       'note': 'YOLO 走本机 CPU，与 远端 oMLX 无关；n/s=YOLO11-pose 档位，非 VLM'}}
     results = {'meta': meta, 'modes': {}}
     for mode in args.modes.split(','):
         mode = mode.strip()

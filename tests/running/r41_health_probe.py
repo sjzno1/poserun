@@ -5,6 +5,7 @@
 与静态 CAPABILITIES 字典在动态呈现后未被回写污染。结果以单行 JSON 打到 stdout。
 绝不改动产品代码；绝不碰 8080/现役容器。
 """
+import hashlib
 import json
 import os
 import sys
@@ -38,27 +39,38 @@ import time  # noqa: E402
 def health():
     for _ in range(120):
         try:
-            c = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+            c = http.client.HTTPConnection('127.0.0.1', srv.server_port, timeout=5)
             c.request('GET', '/api/health')
             r = c.getresponse()
             body = r.read()
             c.close()
             if r.status == 200:
-                return json.loads(body)
+                return body
         except OSError:
             pass
         time.sleep(0.5)
     raise RuntimeError('health not ready')
 
 
-off = health()
+off_body = health().decode('utf-8')
+# Decode only to locate the end; hash the original wire representation, not a re-dump.
+caps = off_body.split('"capabilities":', 1)[1]
+_, end = json.JSONDecoder().raw_decode(caps.lstrip())
+caps_bytes = caps[:len(caps) - len(caps.lstrip()) + end].encode('utf-8')
+off = json.loads(off_body)
+os.environ['COACH_RULES_ENABLED'] = '1'
+coach_on = json.loads(health())
+del os.environ['COACH_RULES_ENABLED']
 app_mod.app.config['FIT_CRC_TOLERANT_IMPORT_ENABLED'] = True
-on = health()
+on = json.loads(health())
 app_mod.app.config['FIT_CRC_TOLERANT_IMPORT_ENABLED'] = False
-back = health()
+back = json.loads(health())
 srv.shutdown()
 
 out = {
+    'off_caps_sha256': hashlib.sha256(caps_bytes).hexdigest(),
+    'coach_off': off['capabilities']['coach_focus'],
+    'coach_on': coach_on['capabilities']['coach_focus'],
     'version_off': off['version'],
     'version_on': on['version'],
     'caps_off': off['capabilities'].get('fit_crc_tolerant'),

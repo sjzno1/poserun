@@ -109,6 +109,7 @@ function harness(connectResponse, autoSync, extra) {
         location: { hash: '' },
         apiFetch, authToken: 'SYNTHETIC-TOKEN', authUser: { id: 1 }, console,
     });
+    vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../../static/common.js'),'utf8').match(/function rmLocalTime[^]*?\n}/)[0], context);
     vm.runInContext(js, context, { filename: 'static/running.js' });
     return { context, els, form, sync, disconnect, button, autoSave, calls };
 }
@@ -216,5 +217,5 @@ test('vm：sync_state 有行但从未手动同步（last_run_at=null）→ 显�
     h.els.get('garminKey').value = 'SYNTHETIC-KEY-NOT-A-CREDENTIAL';
     await submit(h);
     assert.equal(h.els.get('garminSyncState').textContent, '尚无同步记录');
-    assert.match(h.els.get('garminAutoState').textContent, /下次同步 2026-11-23T03:00:00\+00:00/);
+    assert.match(h.els.get('garminAutoState').textContent, /下次同步 11-23 周一 11:00/);
 });

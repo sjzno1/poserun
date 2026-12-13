@@ -1,7 +1,7 @@
 """远程帧批姿态检测客户端（方案B Phase2/3，DESIGN-FRAMES.md 权威规格）。
 
 接法：NAS 本地 cv2 解码 → 无损压缩 raw BGR → 分批 POST /detect_frames 到 LAN
-检测服务（6.4，钉 opencv 4.10.0.84 + torch2.8/ultralytics8.3.199，CPU）→ 取回
+检测服务（远端，钉 opencv 4.10.0.84 + torch2.8/ultralytics8.3.199，CPU）→ 取回
 逐帧候选关键点 → NAS 本地跑与生产完全相同的主subject选择/平滑/测量。
 
 默认关：POSERUN_REMOTE_DETECT_URL 未设/为空 → 纯本地路径，逐字节不变。
@@ -41,7 +41,7 @@ ERROR_KINDS = ('timeout', 'conn', 'auth', 'overload', 'bad_payload', 'count_mism
 CODECS = ('raw', 'zlib', 'png', 'zstd')
 DEFAULT_TIMEOUT_S = 120.0
 DEFAULT_BATCH_SIZE = 40
-# Phase4 设计修正（业主+主控核实）：NAS↔6.4 为 10G 链路（实测 241MB 上传
+# Phase4 设计修正（业主+主控核实）：NAS↔远端 为 10G 链路（实测 241MB 上传
 # 0.216s≈8.9Gbps），两端 SSD。压缩是负优化：281 帧原始 440MB 直传≈0.4s，
 # 而 zlib 耗 NAS CPU 17.8s(level1)~28.2s(level6) 只省≈0.2s 传输。
 # 故默认 raw 直传（identity 无损）；zlib/png/zstd 保留为窄带回退。

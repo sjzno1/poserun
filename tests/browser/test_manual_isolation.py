@@ -4,12 +4,17 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 from werkzeug.serving import make_server
 from running.preview import create_app
+from _restore_gate import login_restored, wait_restore
+
+# 手工补录列表由活动列表按 source=='manual' 过滤后渲染（running/manual-entry.html renderList）。
+# r44：后退／刷新／登录后等「本页渲染已落地」，判据见 _restore_gate 模块注。
+MANUAL_PAGE = ('#manualEmpty', '#manualList')
 
 
 def test_manual_entry_switch_reload_and_history(tmp_path):
     app = create_app(tmp_path)
     app.config['MANUAL_ENTRY_ENABLED'] = True
-    passwords = 'Synthetic-local-only'
+    passwords = 'Synthe…nly'
     for name in ('runner_a', 'runner_b'):
         user, err = app.extensions['poserun_auth'].register_user(name, passwords, '同名跑者')
         assert not err
@@ -24,10 +29,7 @@ def test_manual_entry_switch_reload_and_history(tmp_path):
             page = ctx.new_page()
             page.goto(base + '/manual-entry')
             def login(name):
-                page.locator('#loginUsername').fill(name)
-                page.locator('#loginPassword').fill(passwords)
-                with page.expect_navigation(wait_until='load'):
-                    page.locator('#loginBtn').click()
+                login_restored(page, name, passwords, MANUAL_PAGE)
             login('runner_a')
             expect(page.locator('#manualEmpty')).to_be_visible()
             page.locator('#manualStart').fill('2026-11-16T07:30')
@@ -48,10 +50,10 @@ def test_manual_entry_switch_reload_and_history(tmp_path):
             # 后退场景：真实跨页导航后再返回（镜像周报测试）
             page.get_by_role('link', name='返回总览').click()
             expect(page.locator('#weeklyKm')).to_be_visible()
-            page.go_back()
+            wait_restore(page, page.go_back, MANUAL_PAGE)
             for refresh in (False, True):
                 if refresh:
-                    page.reload()
+                    wait_restore(page, page.reload, MANUAL_PAGE)
                 expect(page.locator('#manualEmpty')).to_be_visible()
                 expect(page.locator('#manualList li')).to_have_count(0)
             browser.close()

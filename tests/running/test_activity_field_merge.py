@@ -491,10 +491,10 @@ def _make_v17_db(path):
 def test_migration_v17_to_v18_additive_backup_and_idempotent(tmp_path):
     old = tmp_path / 'v17' / 'running.db'
     _make_v17_db(old)
-    assert _rs.SCHEMA_VERSION == 18
+    assert _rs.SCHEMA_VERSION == 19
     store = RunningStore(old)
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == _rs.SCHEMA_VERSION
         cols = {r[1] for r in conn.execute('PRAGMA table_info(activities)')}
         assert {'revision', 'deleted_at', 'subtype', 'field_stamps_json'} <= cols
         row = conn.execute('SELECT * FROM activities').fetchone()

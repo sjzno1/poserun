@@ -31,7 +31,7 @@
 2. **无持久归属审计轨迹**：无法回答「哪些行归属哪个账号、何时核验过、孤儿如何处置」。
 
 生产现有数据极少且归属已正确：`garmin_connection` 1 行（uid=4）、`sync_state` 1 行（uid=4），
-其余 16 表 0 行；auth.db 活跃账号 admin(id=1)、sjz(id=4)。uid=4 是有效活跃账号 → **生产迁移是安全 no-op**。
+其余 16 表 0 行；auth.db 活跃账号 admin(id=1)、runner(id=4)。uid=4 是有效活跃账号 → **生产迁移是安全 no-op**。
 
 ## 2. 设计（additive，绝不 DROP 业务表/列/数据）
 
@@ -154,7 +154,7 @@ $PY $TOOL rollback --db <copy>/running.db --allow-mutate --physical --backup <ba
 
 ## 6. 副本演练结论摘要
 
-- **演练 A（真实生产副本）**：注册表 admin(1)/sjz(4) 均活跃；audit/migrate/verify/重跑/verify 全 exit 0；
+- **演练 A（示例副本）**：注册表 admin(1)/runner(4) 均活跃；audit/migrate/verify/重跑/verify 全 exit 0；
   migrate=noop、孤儿 0、隔离 0、归属 ok；**副本 sha256 前后完全一致**（真零写幂等）。
   → 生产数据归属已正确，迁移为安全 no-op。
 - **演练 B（合成多用户＋孤儿压力副本）**：活跃 1/2＋孤儿 999，18 表全填充含 FK 子树；

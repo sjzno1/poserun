@@ -171,6 +171,33 @@ def flask_rule_to_openapi_path(rule):
     return openapi_path, params
 
 
+# 少数端点的响应结构属「口径级」信息，光有路径/方法不足以让调用方读对语义。
+# 只写结构性说明：不放示例数据、不放任何环境变量的值、不放地址字面量。
+RESPONSE_NOTES = {
+    ('get', '/api/health'): (
+        'Successful response. Body keys: status, service, version, capabilities, flags, '
+        'pose_backend, analysis_scope, target_selection_supported, subject_selection_mode, '
+        'subject_tracking_revision, features. '
+        '``capabilities`` is the release declaration (design defaults and gating), not the '
+        'runtime state of this instance: a capability gated by an environment switch keeps '
+        'its declared value after the switch is turned on. '
+        '``flags`` (added in 2.31.0 line, r46 slice) is the read-only runtime view of the same '
+        'surface: ``summary`` counts, ``mismatch`` and ``distorted`` capability lists, '
+        '``by_capability`` per capability with declared / presented / effective '
+        '(on, off or n/a) / source (env, code-constant, no-switch, offline-tool, '
+        'declaration-label, unresolved) / env / related_env / polarity / on_value, and '
+        '``by_env`` per switch with effective / polarity (enable-when-set, disable-when-on, '
+        'value-switch) / default_on / values / owners. '
+        'It carries booleans and environment variable names only — never values, and never '
+        'credential-named variables. The capability-to-switch mapping is derived from the '
+        'product source scan in ``running/flag_truth.py`` plus the declaration comments in '
+        '``release_info.py``; there is intentionally no second hand-maintained list, and '
+        '``tests/running/test_flag_truth.py`` fails if a gated declaration stops resolving to '
+        'a switch that exists in code.'
+    ),
+}
+
+
 def build_spec(routes, version=None):
     """Build the OpenAPI 3.1 document from runtime-collected routes.
 
@@ -198,6 +225,9 @@ def build_spec(routes, version=None):
             if method_lower != 'get':
                 operation['responses']['401'] = {'description': 'Authentication required'}
                 operation['responses']['400'] = {'description': 'Invalid request'}
+            note = RESPONSE_NOTES.get((method_lower, openapi_path))
+            if note:
+                operation['responses']['200']['description'] = note
             paths[openapi_path][method_lower] = operation
 
     sorted_paths = {k: paths[k] for k in sorted(paths)}

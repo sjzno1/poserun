@@ -150,9 +150,9 @@ def test_migration_v15_to_v16_additive_backfill_and_backup(tmp_path):
     old = tmp_path / 'old' / 'running.db'
     _make_v15_db(old)
     store = RunningStore(old)
-    assert SCHEMA_VERSION == 18
+    assert SCHEMA_VERSION == 19
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert {'revision', 'deleted_at', 'field_stamps_json'} <= {r[1] for r in conn.execute('PRAGMA table_info(journal)')}
         rows = {r['entry_date']: dict(r) for r in conn.execute('SELECT * FROM journal ORDER BY id')}
         # C.2：gear 表同样 additive 补列（v15 老行 revision 由 DEFAULT 0 回填、时间戳保持 NULL）
@@ -207,7 +207,7 @@ def test_migration_v2_without_journal_table_creates_column(tmp_path):
     conn.close()
     store = RunningStore(path)                       # v2 → v16 全量增量迁移
     with store.conn() as c:
-        assert c.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert c.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert {'revision', 'deleted_at', 'field_stamps_json'} <= {r[1] for r in c.execute('PRAGMA table_info(journal)')}
         assert c.execute('SELECT distance_m FROM activities').fetchone()[0] == 10000
     created = store.add_journal(1, dict(entry_date='2026-11-15', body='新库首条'))

@@ -10,6 +10,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+from cryptography.fernet import Fernet
 from flask import Flask
 from auth import AuthManager
 from compute_budget import Budget, BudgetExceeded, Limits, unique_batch
@@ -111,10 +112,15 @@ class RestoreDrill(unittest.TestCase):
             conn.execute('CREATE TABLE dummy_account(id INTEGER, video TEXT, report TEXT, frame TEXT)')
             conn.execute('INSERT INTO dummy_account VALUES(7,?,?,?)',('runner.mp4','runner.pdf','session/nested/frame.jpg'))
             conn.commit()
-            with patch.dict(os.environ,{'POSERUN_CONSISTENCY_LOCK':str(p/'gate.lock')}), patch.multiple(backup,DATA_DIR=str(p/'data'),UPLOADS_DIR=str(p/'uploads'),REPORTS_DIR=str(p/'reports'),BACKUP_DIR=str(p/'archives')):
+            key = Fernet.generate_key().decode()
+            with patch.dict(os.environ,{'POSERUN_CONSISTENCY_LOCK':str(p/'gate.lock'),'GARMIN_KEY_SECRET':key}), patch.multiple(backup,DATA_DIR=str(p/'data'),UPLOADS_DIR=str(p/'uploads'),REPORTS_DIR=str(p/'reports'),BACKUP_DIR=str(p/'archives')):
                 ok,out=backup.run_backup()
                 self.assertTrue(ok,out)
-            with tarfile.open(out) as t:
+                # r56 票A：落盘件为信封；消费面先解密再解包（restore 链点验）。
+                self.assertTrue(out.endswith('.tar.gz.enc'))
+                plain=str(p/'plain.tar.gz')
+                backup.decrypt_tar_gz(out,plain)
+            with tarfile.open(plain) as t:
                 manifest=json.load(t.extractfile('manifest.json'))
                 for entry in manifest['files']:
                     data=t.extractfile(entry['path']).read()

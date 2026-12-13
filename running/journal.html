@@ -265,7 +265,7 @@
         var prior = {};
         try { prior = JSON.parse(r.prior_json); } catch (e) { prior = {}; }
         var li = document.createElement('li');
-        li.textContent = '更正于 ' + String(r.changed_at).slice(0, 16).replace('T', ' ') + '（UTC） · 更正前：' +
+        li.textContent = '更正于 ' + rmLocalTime(r.changed_at) + ' · 更正前：' +
           fmtEntryDate(prior.entry_date) + ' · ' + revisionLabel(prior.revision || 0) + ' · ' + (prior.body || '');
         ol.append(li);
       });

@@ -12,6 +12,8 @@ const themeCss = fs.readFileSync(path.resolve(__dirname, '../../static/themes/th
 function loadPure() {
     const mod = { exports: {} };
     const context = vm.createContext({ module: mod });
+    context.authUser=null;
+    vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../../static/common.js'),'utf8').match(/function rmLocalTime[^]*?\n}/)[0], context);
     vm.runInContext(renderJs, context, { filename: 'zone-render.js' });
     return mod.exports;
 }
@@ -97,9 +99,9 @@ test('znZoneDefs：两区间 hr/pace，单位邻接标注', () => {
 
 test('znPaceLabel：秒/公里→m:ss /km；缺测/非正→—；60 秒进位', () => {
     const m = loadPure();
-    assert.equal(m.znPaceLabel(360), '6:00 /km');
-    assert.equal(m.znPaceLabel(330), '5:30 /km');
-    assert.equal(m.znPaceLabel(359.6), '6:00 /km');
+    assert.equal(m.znPaceLabel(360), '6′00″/km');
+    assert.equal(m.znPaceLabel(330), '5′30″/km');
+    assert.equal(m.znPaceLabel(359.6), '6′00″/km');
     assert.equal(m.znPaceLabel(null), '—');
     assert.equal(m.znPaceLabel(0), '—');
     assert.equal(m.znPaceLabel(-5), '—');
@@ -108,7 +110,7 @@ test('znPaceLabel：秒/公里→m:ss /km；缺测/非正→—；60 秒进位',
 
 test('znFmtValue：pace/int/num 口径；缺测—', () => {
     const m = loadPure();
-    assert.equal(m.znFmtValue(330, 'pace'), '5:30 /km');
+    assert.equal(m.znFmtValue(330, 'pace'), '5′30″/km');
     assert.equal(m.znFmtValue(145.4, 'int'), '145');
     assert.equal(m.znFmtValue(12.34, 'num'), '12.3');
     assert.equal(m.znFmtValue(null, 'int'), '—');
@@ -163,7 +165,7 @@ test('znThresholdLabel：版本/生效日期/边界列表（按口径格式化�
     assert.match(label, /2026-11-01/);
     assert.match(label, /120 \/ 140 \/ 160/);
     const pl = m.znThresholdLabel({ version: 1, effective_from: '2026-10-01', boundaries: [330, 360] }, pace);
-    assert.match(pl, /5:30 \/km/);
+    assert.match(pl, /5′30″\/km/);
     assert.equal(m.znThresholdLabel(null, hr), '—');
 });
 

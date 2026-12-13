@@ -40,8 +40,8 @@ test('纯函数：配速仅在距离与时长齐备时给出；时区换算正�
     const context = vm.createContext({ module: mod });
     vm.runInContext(script, context, { filename: 'manual-entry-inline.js' });
     const { formatPace, toZoneISO } = mod.exports;
-    assert.equal(formatPace(5000, 1800), "6'00\" /km");
-    assert.equal(formatPace(5200, 1860), "5'58\" /km");
+    assert.equal(formatPace(5000, 1800), '6′00″/km');
+    assert.equal(formatPace(5200, 1860), '5′58″/km');
     assert.equal(formatPace(null, 1800), '');
     assert.equal(formatPace(5000, null), '');
     assert.equal(formatPace(0, 1800), '');

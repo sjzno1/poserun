@@ -1,8 +1,14 @@
 """Single application capability/version source, not a science validation claim."""
-VERSION = '2.30.0'
-# 本发行内容源提交（票 A 钉 c3bfa4e；历史教训：此字段绝不允许 HEAD/占位符）。
-SOURCE_COMMIT = 'c3bfa4e'
+VERSION = '2.31.4'
+# 本发行内容源提交（2.31.4 含 r58 界面专业化第一轮：时间戳本地化/单位与配速/趋势表/导入控件/nightlab 对比，历史教训：此字段绝不允许 HEAD/占位符）。
+SOURCE_COMMIT = 'b6ed320'
 CAPABILITIES = {
+    # 本表＝发行声明（设计口径：默认值与门控设计），不是现网运行态。旗标在部署环境里
+    # 打开后，这里的 'gated-default-off' 不会自动改口——历史上判现网只能 docker inspect
+    # env 差集。r46 起 /api/health 另出只读 `flags` 视图逐项给 effective（推导见
+    # running/flag_truth.py：扫源码开关读取点＋本块注释，禁止另抄清单）。
+    # 注释约定：每个 'gated-*' 项的紧邻注释须先写出它的门（env 名，或 NAME=取值 形态的
+    # 取值门），tests/running/test_flag_truth.py 据此断言「声明能解析到真实开关」。
     'measurement_revision': 'unscored-2d-v1',
     'subject_selection_mode': 'automatic_primary_runner',
     'subject_tracking_revision': 'primary-continuity-v12',
@@ -11,6 +17,8 @@ CAPABILITIES = {
     'contact_events_validated': False,
     'report_template': 'camp-two-page-v1',
     'session_logout': 'all_devices',
+    # 以下三项是发行声明（无独立运行态字段）：各另有同名 env 门 GARMIN_ZIP_IMPORT_ENABLED／
+    # VIDEO_LIBRARY_ENABLED／NUTRITION_ENABLED，现网到底开没开看 /api/health 的 flags.effective。
     'garmin_zip_import': True,
     'video_library': True,
     'nutrition': True,
@@ -53,12 +61,15 @@ CAPABILITIES = {
     # 新增 --on-accent/--private/--private-soft 三主题齐备；纯呈现层，无新旗标、
     # 无 schema/API/数据口径变化。门禁＝tests/running/test_ui_pro_pages_p4.js 全站声明色扫描。
     'running_ui_tokens': 'presentation-only',
-    # 月/年统计与周报分别门控；仅同一活动的正距离、正时长参与配对均配。
+    # 均配（正距离∧正时长的同一活动参与配对）分三门：月/年统计＝STATS_PAIRED_PACE_ENABLED，
+    # 周报＝WEEKLY_PAIRED_PACE_ENABLED；两者与「周报本身」（WEEKLY_REPORT_ENABLED）互相独立，
+    # 周报开着而均配关着是合法现网态（r46 现网实测即此态）。
     'stats_paired_pace': 'gated-default-off',
     'weekly_paired_pace': 'gated-default-off',
     # 沿用 SHARE_CARD_ENABLED；开启后的来源白名单和日期脱敏不可单独关闭。
     'share_card_privacy': 'allowlist-local-date-only',
-    # NUTRITION_ENABLED 内可选展示被排主餐中仍符合偏好的替换项。
+    # NUTRITION_COMPATIBLE_SWAPS_ENABLED 门控（在 NUTRITION_ENABLED 之内）：可选展示被排主餐中
+    # 仍符合偏好的替换项，默认关＝替换项不出现。
     'nutrition_compatible_swaps': 'gated-default-off',
     # 训练完成事件外推 webhook（2.22.0）：WEBHOOK_ENABLED 门控，默认关＝不建投递线程、零网络 I/O。
     # 仅管理员环境配置 WEBHOOK_ENDPOINT＋WEBHOOK_SECRET；端点策略见 running/webhook.py
@@ -85,6 +96,8 @@ CAPABILITIES = {
     # 活动详情渲染圈表；LAP_BACKFILL_ENABLED 开时佳明页可批量补采历史活动圈数（守共享
     # 日预算/冷却，幂等）。两片须同开（backfill 单开会白花下载预算）。关态全部零变化。
     'laps_pipeline': 'gated-default-off',
+    # 历史圈数批量补采：LAP_BACKFILL_ENABLED 门控（与 LAPS_IMPORT_ENABLED 须同开，见上；
+    # 守共享日预算/冷却，幂等）。关态＝佳明页无补采入口＋端点 404，零行为变化。
     'lap_backfill': 'gated-default-off',
     # 圈数补采候选扩围（2.26.0，r24）：同一 LAP_BACKFILL_ENABLED 门内，候选白名单由
     # source='garmin_api' 扩到 legacy source='api'（探针实证那 86 条历史行同属佳明 API 通路），
@@ -132,5 +145,10 @@ CAPABILITIES = {
     # （四关判据见 running/garmin_zip_import.py）。与其他门控键不同，/api/health 的该值随旗标
     # 运行时呈 enabled／gated-default-off（app.py health_check）；关态输出与本静态值逐字节一致。
     'fit_crc_tolerant': 'gated-default-off',
+    # r42c 训练建议采纳/忽略/撤销（2.31.0 发版钉键）：TRAINING_ADVICE_ACK_ENABLED 门控，默认关＝
+    # ack 端点不注册（方法失配 405 基线面）＋建议响应键集逐字节不变＋页面零渲染＋advice_ack 零写入。
+    # schema v18→v19 additive 新表 advice_ack（升级无条件、与旗标解耦，不回填老行）。
+    # coach 运行时呈现（268b071）复用既有静态键 coach_focus，动态呈现于 /api/health，无新键。
+    'advice_ack': 'gated-default-off',
 }
 NOTICE = '仅描述二维几何，不输出总分、等级、触地结论或训练诊断。覆盖率不是准确率。'

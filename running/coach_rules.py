@@ -8,7 +8,10 @@ from .weekly_report import DEFAULT_ZONE, REAL_SOURCE
 
 
 def coach_rules_on(app):
-    return app.config.get('COACH_RULES_ENABLED', os.environ.get('COACH_RULES_ENABLED') == '1')
+    if 'COACH_RULES_ENABLED' not in app.config:
+        return os.environ.get('COACH_RULES_ENABLED') == '1'
+    value = app.config['COACH_RULES_ENABLED']
+    return value is True or (type(value) is int and value == 1) or (type(value) is str and value == '1')
 
 
 WEEKLY = dict(id='complete-week-distance', name='周跑量是否增加过快？',

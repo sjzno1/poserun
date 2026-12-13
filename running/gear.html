@@ -206,7 +206,7 @@
       activitiesCache.forEach(function (a) {
         var opt = document.createElement('option');
         opt.value = String(a.id);
-        opt.textContent = '#' + a.id + ' · ' + String(a.start_time).slice(0, 10) + ' · ' +
+        opt.textContent = '#' + a.id + ' · ' + rmLocalTime(a.start_time) + ' · ' +
           (a.distance_m == null ? '距离缺测' : (a.distance_m / 1000).toFixed(2) + ' km') + ' · ' + (SOURCE[a.source] || '其他来源');
         select.append(opt);
       });
@@ -318,9 +318,9 @@
       }
       g.activities.forEach(function (a) {
         var li = document.createElement('li');
-        li.textContent = '活动 #' + a.id + ' · ' + String(a.start_time).slice(0, 10) + ' · ' +
+        li.textContent = '活动 #' + a.id + ' · ' + rmLocalTime(a.start_time) + ' · ' +
           (a.distance_m == null ? '距离缺测（不计入里程）' : (a.distance_m / 1000).toFixed(2) + ' km') +
-          ' · ' + (SOURCE[a.source] || '其他来源') + ' · 关联于 ' + String(a.linked_at).slice(0, 10);
+          ' · ' + (SOURCE[a.source] || '其他来源') + ' · 关联于 ' + rmLocalTime(a.linked_at,true);
         ul.append(li);
       });
       $('gearDetailPanel').hidden = false;

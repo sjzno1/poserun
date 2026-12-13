@@ -42,7 +42,7 @@ function fcPaceLabel(secPerKm) {
     if (secPerKm == null || !Number.isFinite(secPerKm) || secPerKm <= 0) return '—';
     var m = Math.floor(secPerKm / 60), s = Math.round(secPerKm % 60);
     if (s === 60) { m += 1; s = 0; }
-    return m + ':' + String(s).padStart(2, '0') + ' /km';
+    return m + '′' + String(s).padStart(2, '0') + '″/km';
 }
 
 /* 纵轴刻度值格式化（按指标口径）。 */

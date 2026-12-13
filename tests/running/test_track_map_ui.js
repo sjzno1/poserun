@@ -17,6 +17,8 @@ function loadPure() {
     // 切片②重构：纯函数与 SVG 构建抽到共享 static/track-render.js（轨迹页与收藏路线页复用）
     const mod = { exports: {} };
     const context = vm.createContext({ module: mod });
+    context.authUser=null;
+    vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../../static/common.js'),'utf8').match(/function rmLocalTime[^]*?\n}/)[0], context);
     vm.runInContext(renderJs, context, { filename: 'track-render.js' });
     return mod.exports;
 }
@@ -161,8 +163,9 @@ test('tmSummary：缺失为 —、距离/配速口径', () => {
     const m = loadPure();
     const s = m.tmSummary({ start_time: '2026-11-16T00:00:00+00:00', distance_m: 5000, duration_s: 1800, source: 'gpx' });
     assert.equal(s.distance, '5.00 km');
-    assert.equal(s.pace, '6:00 /km');
-    assert.match(s.date, /2026-11-16/);
+    assert.equal(s.pace, '6′00″/km');
+    assert.equal(s.date, '11-16 周一 08:00');
+
     const empty = m.tmSummary({ start_time: '2026-11-16T00:00:00+00:00', distance_m: null, duration_s: null, source: 'manual' });
     assert.equal(empty.distance, '—');
     assert.equal(empty.pace, '—');

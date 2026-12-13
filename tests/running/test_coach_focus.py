@@ -1,8 +1,9 @@
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 
-from running.coach_rules import coach_focus
+from running.coach_rules import coach_focus, coach_rules_on
 from running.running_store import RunningStore
 from running.training_advice import training_advice
 
@@ -20,6 +21,32 @@ def seed(store, rows, uid=1):
 
 
 TODAY = date(2026, 1, 21)
+
+
+@pytest.mark.parametrize('value', ['0', '', 'false', 0, False, None, 1.0, 2])
+def test_coach_config_off_overrides_env(monkeypatch, value):
+    monkeypatch.setenv('COACH_RULES_ENABLED', '1')
+    assert coach_rules_on(SimpleNamespace(config={'COACH_RULES_ENABLED': value})) is False
+
+
+@pytest.mark.parametrize('value', ['1', True, 1])
+def test_coach_config_on_overrides_env(monkeypatch, value):
+    monkeypatch.setenv('COACH_RULES_ENABLED', '0')
+    assert coach_rules_on(SimpleNamespace(config={'COACH_RULES_ENABLED': value})) is True
+
+
+@pytest.mark.parametrize('value', [None, '', '0', 'true', ' 1'])
+def test_coach_env_off(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv('COACH_RULES_ENABLED', raising=False)
+    else:
+        monkeypatch.setenv('COACH_RULES_ENABLED', value)
+    assert coach_rules_on(SimpleNamespace(config={})) is False
+
+
+def test_coach_env_on(monkeypatch):
+    monkeypatch.setenv('COACH_RULES_ENABLED', '1')
+    assert coach_rules_on(SimpleNamespace(config={})) is True
 
 
 def test_strict_threshold(store):

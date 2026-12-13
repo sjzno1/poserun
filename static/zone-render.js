@@ -21,7 +21,7 @@ function znPaceLabel(secPerKm) {
     if (secPerKm == null || !Number.isFinite(secPerKm) || secPerKm <= 0) return '—';
     var m = Math.floor(secPerKm / 60), s = Math.round(secPerKm % 60);
     if (s === 60) { m += 1; s = 0; }
-    return m + ':' + String(s).padStart(2, '0') + ' /km';
+    return m + '′' + String(s).padStart(2, '0') + '″/km';
 }
 
 /* 区间边界值格式化（按指标口径）；缺测→—。 */
@@ -100,7 +100,7 @@ function znTrendSeries(segment) {
     pts.forEach(function (p, i) {
         if (p && p.has_zones && Number.isFinite(p.total_s)) {
             var cov = p.total_s - (Number.isFinite(p.unknown_s) ? p.unknown_s : 0);
-            xs.push(i); ys.push(cov); labels.push((p.start_time || '').slice(0, 10));
+            xs.push(i); ys.push(cov); labels.push(rmLocalTime(p.start_time,true));
         }
     });
     return {

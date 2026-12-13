@@ -54,6 +54,7 @@ function loadRunning() {
   };
   sandbox.window.localStorage = sandbox.localStorage;
   vm.createContext(sandbox);
+  vm.runInContext(read('static/common.js').match(/function rmLocalTime[^]*?\n}/)[0], sandbox);
   vm.runInContext(running, sandbox, { filename: 'running.js' });
   return { exports: sandbox.module.exports, els, sandbox };
 }
@@ -134,7 +135,17 @@ test('JS 标记常量与 Python CRC_TOLERANT_NOTE 逐字一致（跨语言钉死
   assert.equal(M.RM_CRC_TOLERANT_NOTE, m[1], '两侧文案漂移即红');
 });
 
-test('rmActivityList：容错行带后缀、正常行与基线逐字相同', () => {
+test('按账号时区跨日、空值、秒进位', () => {
+  const {sandbox:s} = loadRunning();
+  s.localStorage.getItem = k => k === 'running.week-zone.1' ? 'America/New_York' : null;
+  assert.equal(s.rmLocalTime('2026-11-17T00:00:00Z'), '11-16 周一 19:00');
+  assert.equal(s.rmLocalTime(null), '未知');
+  assert.equal(s.rmActivityMetrics({distance_m:10000,duration_s:3599.9}).duration, '1:00:00');
+  assert.equal(s.rmActivityMetrics({distance_m:10000,duration_s:3599.9}).pace, '6′00″/km');
+  assert.equal(s.rmActivityMetrics({distance_m:0,duration_s:10}).pace, '未知');
+});
+
+test('rmActivityList：只有容错行带后缀，时长与均配缺失标未知', () => {
   const { exports: M, els } = loadRunning();
   const rows = [
     { id: 2, start_time: '2026-11-17T00:00:00+00:00', sport: 'running', distance_m: 5000,
@@ -145,8 +156,8 @@ test('rmActivityList：容错行带后缀、正常行与基线逐字相同', () 
   M.rmActivityList('r40List', rows, false, false, false);
   const texts = els.r40List.children.map(li => li.children[0].textContent);
   assert.equal(texts[0],
-    '2026-11-17T00:00:00+00:00 · running · 5.00 km · 来源 FIT 导入 · 未核验 · ⚠ CRC 容错导入');
+    '11-17 周二 08:00 · running · 5.00 km · 时长 未知 · 均配 未知 · 来源 FIT 导入 · 未核验 · ⚠ CRC 容错导入');
   assert.equal(texts[1],
-    '2026-11-16T00:00:00+00:00 · running · 5.00 km · 来源 FIT 导入 · 未核验',
+    '11-16 周一 08:00 · running · 5.00 km · 时长 未知 · 均配 未知 · 来源 FIT 导入 · 未核验',
     '正常行输出须与基线逐字相同');
 });

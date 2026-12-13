@@ -17,7 +17,7 @@ from .merge_protocol import conflict_response, parse_base_revision
 from .running_store import DeviceSourceError, RevisionConflict
 from . import running_store as _rs
 from .module_settings import FLAGS, module_enabled
-from flask import Blueprint, current_app, g, jsonify, request, send_file
+from flask import Blueprint, abort, current_app, g, jsonify, request, send_file
 from .fit_import import MAX_FIT_BYTES, RUNNING_SUB_SPORTS
 from .subtype_backfill import backfill_subtypes, DEFAULT_BACKFILL_LIMIT, MAX_BACKFILL_LIMIT
 from .health_shards import (fetch_health_shards, date_range, DEFAULT_FETCH_DAYS,
@@ -49,7 +49,7 @@ def _manual_payload(data):
     return payload
 
 
-def make_blueprint(store):
+def make_blueprint(store, ack_enabled=False):
     bp = Blueprint('running', __name__, url_prefix='/api/running')
 
     @bp.before_request
@@ -483,7 +483,7 @@ def make_blueprint(store):
         if not 7 <= days <= 365:
             return jsonify(error='days 须为 7..365 的整数'), 400
         from datetime import datetime, timedelta, timezone as _tz
-        from .training_advice import training_advice
+        from .training_advice import training_advice, advice_ack_on, advice_id
         from .advice_explain import explain_advice, recovery_context_from_shards, RECOVERY_WINDOW_DAYS
         uid = g.current_user['id']
         # 仅会话 uid；?owner= 伪造参数一律忽略（owner-scoped）。
@@ -501,8 +501,49 @@ def make_blueprint(store):
         shards = store.health_shards(
             uid, start_date=(end_date - timedelta(days=RECOVERY_WINDOW_DAYS - 1)).isoformat(),
             end_date=end_date.isoformat())
-        return jsonify(explain_advice(result, recovery=recovery_context_from_shards(
-            shards, end_date=end_date.isoformat())))
+        payload = explain_advice(result, recovery=recovery_context_from_shards(
+            shards, end_date=end_date.isoformat()))
+        # r42c：仅 TRAINING_ADVICE_ACK_ENABLED 开时逐条合入 advice_id＋ack_state
+        # （未处理＝null）。关态本段整体不执行＝建议响应键集与基线逐键相同（零行为变化）。
+        if advice_ack_on(current_app):
+            acks = store.advice_ack_states(uid)
+            for item in payload.get('advice', []):
+                key = advice_id(item)
+                item['advice_id'] = key
+                item['ack_state'] = acks.get(key)
+        return jsonify(payload)
+
+    # r42c C.2 人工批准/撤销：逐条训练建议 采纳(adopted)/忽略(dismissed)/撤销(cleared) 状态写回。
+    # 旗标形态＝「开才注册路由」（app.py C.4 OPENAPI_SPEC_ENABLED 同款先例）。关态该路径无任何
+    # 端点：preview 的静态兜底规则（/<path:filename>）使 PUT 命中方法失配＝werkzeug 默认 405
+    # （Allow: GET, OPTIONS, HEAD，text/html）——与基线树（从未注册过该路由）逐字节一致，
+    # 跨基线差分实测钉死。注册后 abort(404) 反而会与基线不一致，故关态＝不注册。
+    # 因此本端点的开/关是启动旗标，不支持运行中 config 翻转（同 C.4）。
+    # 开态语义：仅会话 uid（owner 隔离，伪造无效）；advice_id＝建议响应里的确定性 16 位 hex
+    # （见 training_advice.advice_id）；state 三态 adopted/dismissed 覆盖式 upsert、cleared 删行。
+    # 建议本身不落表：这里只持久人工状态，绝不改动建议生成算法与文案。
+    if ack_enabled:
+        @bp.put('/advice/ack')
+        def advice_ack_put():
+            """PUT /api/running/advice/ack：三态写回（仅 TRAINING_ADVICE_ACK_ENABLED='1' 启动注册）。"""
+            if current_app.config['POSE_AI_DISABLED']:
+                return jsonify(error='训练建议未启用'), 404
+            body = request.get_json(silent=True) or {}
+            if not isinstance(body, dict):
+                return jsonify(error='请求体须为 JSON 对象'), 400
+            key = body.get('advice_id')
+            state = body.get('state')
+            if not isinstance(key, str) or not re.fullmatch(r'[0-9a-f]{16}', key):
+                return jsonify(error='advice_id 须为建议响应中的 16 位十六进制标识'), 400
+            if state not in ('adopted', 'dismissed', 'cleared'):
+                return jsonify(error='state 须为 adopted、dismissed 或 cleared'), 400
+            uid = g.current_user['id']              # 仅会话 uid；状态行 user_id 取自会话
+            if state == 'cleared':
+                removed = store.clear_advice_ack(uid, key)
+                return jsonify(ok=True, advice_id=key, ack_state=None, removed=removed)
+            record = store.set_advice_ack(uid, key, state)
+            return jsonify(ok=True, advice_id=key, ack_state=record['state'],
+                           updated_at=record['updated_at'])
 
     # ---- 可调整训练计划草案（P3 缺口批切片⑨）：旗标门控、仅会话 uid、确定性纯规则 ----
     # 生成不落库（GET 即时计算）；保存是显式 PUT（新版本，旧版保留可追溯）；

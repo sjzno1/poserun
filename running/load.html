@@ -191,7 +191,7 @@ async function ldLoad() {
     const d = await r.json();
     if (ldRetired || token !== localStorage.getItem('poserun_token')) return;
     if (!r.ok) { status.textContent = d.error || '加载失败'; return; }
-    status.textContent = '窗口 ' + d.days + ' 天（含零负荷日）· 生成于 ' + d.generated_at;
+    status.textContent = '窗口 ' + d.days + ' 天（含零负荷日）· 生成于 ' + rmLocalTime(d.generated_at);
     ldRender(d);
   } catch (e) {
     status.textContent = '加载失败：' + e.message;

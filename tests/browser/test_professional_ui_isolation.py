@@ -5,6 +5,7 @@ werkzeug 临时服务＋临时 SQLite＋playwright chromium（installed Chrome�
 """
 import os
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from threading import Thread
 from urllib.parse import urlsplit
 
@@ -48,7 +49,14 @@ def build_app(tmp):
     app.config['WEEKLY_REPORT_ENABLED'] = True
     app.config['TRAINING_STATS_ENABLED'] = True
     now = datetime.now(timezone.utc)
-    monday = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=now.weekday())
+    # 周界与产品 weekly_report 的 DEFAULT_ZONE='Asia/Shanghai' 同口径（周报契约：周一起始，
+    # 北京时间；页面 caption「月度合计（北京时间）」＋#weekZone 选择器）。此前按 UTC 算周一：
+    # 每周 UTC 周日 16:00-24:00（=CST 周日夜至周一早 8 点）fixture 活动整体落入后端“上周”桶，
+    # weekly 三项断言在该窗口确定性红（r42d 12-07 04:19-05:03 CST 四轮全红根因），其余时刻绿。
+    # 时间窗缺陷属测试侧，产品输出符合规格，故只修 fixture。
+    local = now.astimezone(ZoneInfo('Asia/Shanghai'))
+    monday = (local.replace(hour=0, minute=0, second=0, microsecond=0)
+              - timedelta(days=local.weekday())).astimezone(timezone.utc)
     store = app.extensions['running_store']
     users = {}
     for name in ('runner_a', 'runner_b'):
@@ -310,6 +318,67 @@ def test_weekly_theme_switch_persists(tmp_path):
         server.shutdown(); thread.join(); server.server_close()
 
 
+def check_activity_ui(page, base, capture=None):
+    page.goto(base + '/')
+    expect(page.locator('#recentActivities li')).to_have_count(3)
+    assert 'T00:' not in page.locator('#weeklyEvidence').inner_text()
+    expect(page.locator('.sidebar-section', has_text='系统')).to_have_count(1)
+    assert page.evaluate('''() => {
+        const r=document.querySelector('.theme-bar select').getBoundingClientRect();
+        const note=document.querySelector('.rm-grid .rm-evidence:last-child');
+        return r.right<=innerWidth-12 && note.scrollHeight<=note.clientHeight+1 &&
+          note.getBoundingClientRect().bottom<=note.parentElement.getBoundingClientRect().bottom;
+    }''')
+    if capture:
+        capture('overview')
+    page.locator('a[href="/activities.html"]').filter(has_text='导入 FIT / 活动档案').click()
+    expect(page.locator('#activitiesList li').first).to_contain_text('时长 0:25:00 · 均配 5′00″/km')
+    file = page.get_by_label('导入 FIT/GPX/TCX', exact=False).first
+    file.focus()
+    page.keyboard.press('Tab')
+    expect(page.locator('#fitForm button')).to_be_focused()
+    page.keyboard.press('Shift+Tab')
+    expect(file).to_be_focused()
+    file.set_input_files(dict(name='训练.gpx', mimeType='application/xml', buffer=b'<gpx/>'))
+    expect(page.locator('#fitFileInfo')).to_have_text('训练.gpx · 6 B')
+    if capture:
+        capture('list')
+    ratios = page.evaluate('''() => {
+        const lum = c => c.match(/[0-9]+/g).slice(0,3).reduce((sum,v,i)=>{
+            v/=255;return sum+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+        },0);
+        const contrast=(sel,bg)=>{
+            const s=getComputedStyle(document.querySelector(sel));
+            const a=lum(s.color),b=lum(getComputedStyle(document.querySelector(bg)).backgroundColor);
+            return s.opacity==='1'?(Math.max(a,b)+.05)/(Math.min(a,b)+.05):0;
+        };
+        const btn=document.querySelector('#fitForm button');btn.disabled=true;
+        const disabled=contrast('#fitForm button','#fitForm button');btn.disabled=false;
+        return {body:contrast('main h1','body'),secondary:contrast('#fitFileInfo','#fitForm'),disabled};
+    }''')
+    if page.locator('html').get_attribute('data-theme') == 'nightlab':
+        assert min(ratios.values()) >= 4.5, ratios
+    page.locator('#activitiesList li a').first.click()
+    expect(page.locator('#activityFields')).to_contain_text('5.00 km')
+    expect(page.locator('#activityFields small')).to_have_count(3)
+    expect(page.locator('#activityFields small').first).to_contain_text('UTC ')
+    if capture:
+        capture('detail')
+    page.goto(base + '/training-stats')
+    expect(page.locator('#statsMonths svg')).to_contain_text('km')
+    first = page.locator('#statsMonths tbody tr').first
+    expect(first).to_be_visible()
+    page.locator('.stats-scroll').evaluate('e=>e.scrollIntoView({block:"start",behavior:"instant"})')
+    assert first.evaluate('''e=>{
+        const r=e.getBoundingClientRect(),w=e.closest('.stats-scroll');
+        return r.top>=document.querySelector('.topbar').getBoundingClientRect().bottom &&
+          r.bottom<=innerHeight && w.scrollWidth<=w.clientWidth+1 && r.right<=innerWidth;
+    }''')
+    if capture:
+        capture('running-trend')
+    return ratios
+
+
 def test_weekly_other_pages_smoke(tmp_path):
     """其他页不受影响冒烟（DOM 逐字节基线对比在 ops 证据目录另行执行）。"""
     app = build_app(tmp_path)
@@ -329,6 +398,11 @@ def test_weekly_other_pages_smoke(tmp_path):
             page.goto(base + '/training-stats')
             expect(page.locator('#statsMonths table')).to_be_visible()
             expect(page.locator('#statsTrend svg')).to_have_attribute('role', 'img')
+            check_activity_ui(page, base)
+            page.set_viewport_size({'width':390, 'height':844})
+            with page.expect_response('**/api/profile/theme'):
+                page.locator('[data-theme-select]').first.select_option('nightlab')
+            check_activity_ui(page, base)
             browser.close()
     finally:
         server.shutdown(); thread.join(); server.server_close()

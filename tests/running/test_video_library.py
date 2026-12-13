@@ -158,10 +158,10 @@ def store(tmp_path):
 
 
 def test_schema_v12_video_asset_table(store):
-    assert SCHEMA_VERSION == 18
+    assert SCHEMA_VERSION == 19
     conn = sqlite3.connect(str(store.path))
     try:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert 'video_asset' in tables
         cols = {r[1] for r in conn.execute('PRAGMA table_info(video_asset)')}
@@ -185,7 +185,7 @@ def test_schema_v11_to_v12_additive_migration_and_rollback(tmp_path):
     conn.close()
     RunningStore(db)   # 当前代码重开 → 幂等迁移
     conn = sqlite3.connect(db)
-    assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
+    assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
     tables_after = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert tables_before <= tables_after, '只增不删：不得 DROP 任何表'
     assert conn.execute('SELECT COUNT(*) FROM video_asset').fetchone()[0] == 1

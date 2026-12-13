@@ -8,7 +8,7 @@
 - 零生产接触：不连接 `192.168.1.24:8080`，不写库、不重启、不改生产配置。
 - 不换默认模型：生产 `PoseAnalyzer.MODEL_PATH` 仍硬编码 `data/models/yolo11n-pose.pt`，本工具不改它。
 - 不读用户私密视频：样本仅本地合成 + Wikimedia Commons 公开许可文件（CC BY / CC BY-SA）。
-- 本地推理：ultralytics CPU（本机 M4 Pro）。YOLO 走本机 CPU，**与 6.4 的 oMLX 无关**（oMLX 不能驱动 YOLO 权重）；
+- 本地推理：ultralytics CPU（本机 M4 Pro）。YOLO 走本机 CPU，**与 远端 的 oMLX 无关**（oMLX 不能驱动 YOLO 权重）；
   任务背景里「跑姿走 VLM/oMLX」的描述与代码不符——实际跑姿推理是 YOLO11-pose，n/s 是 YOLO 档位而非 VLM。
 - 凭证/密钥不出本机。
 - 预算放宽仅在 harness 进程内（`compute_budget._context.set` 一次性测量沙箱），绝不改仓库 `config.py`/生产预算。

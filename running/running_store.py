@@ -51,7 +51,13 @@ NULL，读时按行级 imported_at 等价推导并标 stamp_source='row'（activ
 活动全部读/写路径逐字节零变化：该列恒不写入、恒在对外投影里剥离（activities 的 revision 列
 本就对客户端可见，故本切片开态也不新增任何响应键），关态不比 revision、不 409。
 回滚到 v17 代码仅重置 user_version，新列留存无害（活动读路径全经 public_activity 出口剥离），
-不 DROP 任何数据。"""
+不 DROP 任何数据。
+r42c 建议采纳切片 schema v19：additive 新增 advice_ack 训练建议采纳/忽略状态表
+（user_id+advice_id 复合主键、state∈{adopted,dismissed}、updated_at；upsert 覆盖、
+cleared＝删除该行；advice_id 为建议即时计算载荷的确定性 sha 前缀，见 training_advice.
+advice_id）。schema 升级无条件（与旗标解耦），功能读写路径全部经 TRAINING_ADVICE_ACK_ENABLED
+门控（默认关＝零行为变化，空表留存无害）。回滚到 v18 代码仅重置 user_version，
+新表留存无害，不 DROP 任何数据。"""
 import json
 import os
 import sqlite3
@@ -65,7 +71,7 @@ MAX_NOTES = 2000
 MAX_GEAR_NAME = 120
 MAX_JOURNAL_BODY = 20000
 MAX_ROUTE_NAME = 80
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 # 字段级加密旗标：默认关（关闭时对现有行为逐字节不变，不加解密、不改写库）。
 # 开启后 journal.private_notes 写入加密、读时解密；密文自识别（enc:v1: 前缀），双读兼容历史明文。
@@ -236,6 +242,10 @@ BASE_SCHEMA = """
       value_json TEXT NOT NULL, imported_at TEXT NOT NULL,
       UNIQUE(user_id, garmin_date, metric));
     CREATE INDEX IF NOT EXISTS health_shards_user_date ON health_shards(user_id, garmin_date);
+    CREATE TABLE IF NOT EXISTS advice_ack (
+      user_id INTEGER NOT NULL, advice_id TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('adopted','dismissed')),
+      updated_at TEXT NOT NULL, PRIMARY KEY(user_id, advice_id));
 """
 
 
@@ -1559,6 +1569,32 @@ class RunningStore:
                          'climate_hint=excluded.climate_hint, updated_at=excluded.updated_at',
                          (uid, payload, diet_pattern, climate_hint, now))
         return self.nutrition_pref(uid)
+
+    # ---- 建议采纳/忽略 advice_ack（r42c）：仅本人、复合主键 upsert 覆盖、cleared＝删除 ----
+    # 表随 schema v19 无条件建立；本组方法只在 TRAINING_ADVICE_ACK_ENABLED 开时被路由调用。
+
+    def advice_ack_states(self, uid):
+        """本人全部采纳状态：{advice_id: state}；无记录返回空 dict（读不建行）。"""
+        with self.conn() as conn:
+            return {row['advice_id']: row['state'] for row in conn.execute(
+                'SELECT advice_id, state FROM advice_ack WHERE user_id=?', (uid,))}
+
+    def set_advice_ack(self, uid, advice_id, state):
+        """adopted/dismissed 置态（同键 upsert 覆盖，updated_at 刷新）。校验在路由层。"""
+        now = datetime.now(timezone.utc).isoformat()
+        with self.conn() as conn:
+            conn.execute('INSERT INTO advice_ack (user_id, advice_id, state, updated_at) '
+                         'VALUES (?,?,?,?) ON CONFLICT(user_id, advice_id) DO UPDATE SET '
+                         'state=excluded.state, updated_at=excluded.updated_at',
+                         (uid, advice_id, state, now))
+        return {'advice_id': advice_id, 'state': state, 'updated_at': now}
+
+    def clear_advice_ack(self, uid, advice_id):
+        """撤销（cleared）：删除本人该条建议的状态行；无行时 removed=False（幂等）。"""
+        with self.conn() as conn:
+            cur = conn.execute('DELETE FROM advice_ack WHERE user_id=? AND advice_id=?',
+                               (uid, advice_id))
+        return cur.rowcount > 0
 
 
 def public_journal(row):

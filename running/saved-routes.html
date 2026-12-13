@@ -46,7 +46,7 @@
 var $=function(id){return document.getElementById(id)};
 var currentId=null,currentRoute=null;
 function fmtKm(m){return m==null?'—':(m/1000).toFixed(2)+' km';}
-function fmtDate(s){return s?String(s).slice(0,10):'—';}
+function fmtDate(s){return s?rmLocalTime(s,true):'—';}
 function showList(){
   $('routeDetail').hidden=true;
   $('routesListPanel').hidden=false;

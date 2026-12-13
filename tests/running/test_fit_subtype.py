@@ -8,6 +8,7 @@ import pytest
 
 from running.fit_import import parse_fit
 from running.running_store import RunningStore
+from running.running_store import SCHEMA_VERSION
 from test_activities import web  # shared isolated API fixture
 
 
@@ -70,7 +71,7 @@ def test_v13_upgrade_backup_and_process_restart(tmp_path, synthetic_fit):
 
     store = RunningStore(db)
     with store.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert tuple(conn.execute('SELECT * FROM activities').fetchone()) == legacy + (None,)
         assert conn.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
         assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
@@ -84,12 +85,12 @@ def test_v13_upgrade_backup_and_process_restart(tmp_path, synthetic_fit):
     assert created
     subprocess.run([sys.executable, '-c', '''
 import sys
-from running.running_store import RunningStore
+from running.running_store import RunningStore, SCHEMA_VERSION
 s = RunningStore(sys.argv[1])
 assert sorted((row['id'], row['subtype']) for row in s.activities(7)) == [(1, None), (int(sys.argv[2]), 'trail')]
 assert s.activities(8) == []
 with s.conn() as c:
-    assert c.execute('PRAGMA user_version').fetchone()[0] == 18
+    assert c.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
     assert c.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
     assert c.execute('PRAGMA foreign_key_check').fetchall() == []
 ''', str(db), str(added['id'])], check=True)

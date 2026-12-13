@@ -29,7 +29,12 @@
 .rc-value{font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink);overflow-wrap:anywhere;text-align:right}
 .rc-value.rc-na{color:var(--muted);font-weight:400}
 #recoveryNote{color:var(--muted);font-size:13px}
-#adviceStatus{color:var(--muted);min-height:1.5em}
+#adviceStatus{color:var(--muted);min-height:1.5em}{% if ack %}
+.ta-ack{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0 0}
+.ta-ack-badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--line)}
+.ta-ack-adopted{color:var(--green);border-color:var(--green);background:var(--soft)}
+.ta-ack-dismissed{color:var(--muted);border-color:var(--line);background:var(--soft)}
+.ta-ack-btn{padding:4px 12px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font-size:13px;cursor:pointer}{% endif %}
 :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 @media(max-width:700px){.ta-form{flex-direction:column;align-items:stretch}.ta-item{padding:12px}}
 </style></head><body><script>window.PAGE='training-advice';</script><main class="rm-main">
@@ -112,7 +117,7 @@ function taRecoveryNote(rc) {
 }
 function taMetaRows(payload) {
   var rows = [['规则集版本', payload.rule_set_version], ['负荷窗口', (payload.days || '—') + ' 天'],
-    ['时区', payload.timezone || '—'], ['生成时间（UTC）', payload.generated_at || '—']];
+    ['时区', payload.timezone || '—'], ['生成时间（本地）', rmLocalTime(payload.generated_at)]];
   if (payload.explanation_version) rows.push(['解释层版本', payload.explanation_version]);
   var th = (payload.assumptions || {}).thresholds;
   if (th) {
@@ -211,4 +216,4 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = { TA_EMPTY, TA_NO_RULE, taEmptyText, taAdviceItems, taMetaRows,
                      taWhyDescriptor, taRecoveryRows, taRecoveryNote };
 }
-</script>{% if coach %}{% include 'coach-script.jinja' %}{% endif %}</body></html>
+</script>{% if ack %}{% include 'advice-ack-script.jinja' %}{% endif %}{% if coach %}{% include 'coach-script.jinja' %}{% endif %}</body></html>

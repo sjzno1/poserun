@@ -59,6 +59,17 @@ python3 -m venv .venv
   健康分片、API FIT 下载、细分跑步类型归类仍待后续阶段。
   过期阻止同步，30 天内提示续期；有效期由用户声明，非 Garmin 验证结果。
   断开删除连接与同步状态，保留已导入活动。删除账号级联清除活动与连接。
+- 训练建议采纳/忽略语义（r42c，旗标 `TRAINING_ADVICE_ACK_ENABLED` 默认关）：每条规则建议
+  携带确定性 `advice_id`（`rule_id＋rule_set_version＋text＋evidence` 载荷的 sha256 前 16
+  位，同输入同 today 参数下跨进程/重启不变），用户可逐条「采纳/忽略」，并可「撤销」
+  （cleared＝删除状态行，回到未处理）。产品硬契约（AI 能力三原则 C.2）：建议默认只是
+  参考，**采纳（adopted）才是人工批准**；忽略（dismissed）保留建议、标记不再待处理。
+  状态存 `advice_ack` 表（schema v19 additive，user_id＋advice_id 主键，upsert 覆盖），
+  仅本人可见；数据窗口或规则版本变化 → id 变化 → 旧状态不误挂到新建议（宁可显示未处理，
+  不谎称已批准）。旗标关＝建议响应、页面与 `PUT /api/running/advice/ack` 全部与基线逐字节
+  一致（端点＝不注册，该路径响应含方法失配默认面与基线逐字节相同）；schema v19 迁移无条件执行，与旗标解耦；
+  `POSE_AI_DISABLED` 急停优先：急停时建议端点 404 不变、ack 写入拒绝。删除账号级联
+  清除 `advice_ack`（DELETION_ORDER）。
 
 ## 加密与备份
 

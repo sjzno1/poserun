@@ -124,9 +124,9 @@ test('fcXMax：共享横轴取最大累计距离；空→0', () => {
 
 test('fcPaceLabel：秒/公里→m:ss /km；缺测/非正→—；60 秒进位', () => {
     const m = loadPure();
-    assert.equal(m.fcPaceLabel(360), '6:00 /km');
-    assert.equal(m.fcPaceLabel(330), '5:30 /km');
-    assert.equal(m.fcPaceLabel(359.6), '6:00 /km');   // 59.6→60 进位
+    assert.equal(m.fcPaceLabel(360), '6′00″/km');
+    assert.equal(m.fcPaceLabel(330), '5′30″/km');
+    assert.equal(m.fcPaceLabel(359.6), '6′00″/km');   // 59.6→60 进位
     assert.equal(m.fcPaceLabel(null), '—');
     assert.equal(m.fcPaceLabel(0), '—');
     assert.equal(m.fcPaceLabel(-5), '—');
@@ -135,7 +135,7 @@ test('fcPaceLabel：秒/公里→m:ss /km；缺测/非正→—；60 秒进位',
 
 test('fcTickLabel：pace/int/num 口径；缺测—', () => {
     const m = loadPure();
-    assert.equal(m.fcTickLabel(360, 'pace'), '6:00 /km');
+    assert.equal(m.fcTickLabel(360, 'pace'), '6′00″/km');
     assert.equal(m.fcTickLabel(145.4, 'int'), '145');
     assert.equal(m.fcTickLabel(12.34, 'num'), '12.3');
     assert.equal(m.fcTickLabel(null, 'int'), '—');

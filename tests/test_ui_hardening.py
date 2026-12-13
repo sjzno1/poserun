@@ -126,10 +126,14 @@ class FrontendWiring(unittest.TestCase):
         t = self.read('users.html')
         self.assertIn('id="backupWarn"', t)
         self.assertIn('24 * 3600 * 1000', t)
-        self.assertIn('manual_review_no_automatic_deletion', t)
+        # r56 票A：保留契约改为「加密件滚动保留＋明文旧件豁免人工清理」，UI 同步标注加密状态
+        self.assertIn('keep_last_', t)
+        self.assertIn('b.encrypted', t)
+        self.assertIn('明文·待清理', t)
         self.assertIn('下次每日备份预估', t)
         self.assertIn('已超过 24 小时没有新的备份', t)
         self.assertNotIn('保留最近 7 份', t)
+        self.assertNotIn('manual_review_no_automatic_deletion', t)
 
     def test_camera_secure_context_guidance(self):
         t = self.read('camera.html')

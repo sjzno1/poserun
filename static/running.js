@@ -25,13 +25,20 @@ function rmSport(a) {
   const label = a.sport === 'running' ? rmSportLabels.get(a.subtype) : undefined;
   return label ? `${a.sport}（${label}）` : a.sport;
 }
+function rmActivityMetrics(a){
+  const s=Math.round(a.duration_s);
+  const duration=a.duration_s==null?'未知':`${Math.floor(s/3600)}:${String(Math.floor(s/60)%60).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+  return {distance:a.distance_m==null?'未知':rmFmtKm(a.distance_m/1000),duration,
+    pace:a.distance_m>0&&a.duration_s>0?rmLapPaceText(a):'未知'};
+}
 function rmActivityList(id, rows, trackEnabled, facetEnabled, zonesEnabled) {
   const list=document.getElementById(id); if(!list)return; list.replaceChildren();
   if(!rows.length){list.textContent='暂无活动；请导入 FIT 或连接佳明。';return;}
   rows.forEach(a=>{
     const li=document.createElement('li'), link=document.createElement('a');
     link.href='/activities.html#'+a.id;
-    link.textContent=`${a.start_time} · ${rmSport(a)} · ${a.distance_m==null?'距离未知':(a.distance_m/1000).toFixed(2)+' km'} · 来源 ${rmSource(a.source)}${rmCrcTolerantSuffix(a)}`;
+    const m=rmActivityMetrics(a);
+    link.textContent=`${rmLocalTime(a.start_time)} · ${rmSport(a)} · ${m.distance==='未知'?'距离未知':m.distance} · 时长 ${m.duration} · 均配 ${m.pace} · 来源 ${rmSource(a.source)}${rmCrcTolerantSuffix(a)}`;
     li.append(link);
     // ②地图维度：轨迹入口按 has_track 逐活动渲染（旗标关时 API 不返回该字段→undefined→不渲染，零 DOM 变化）。
     if(trackEnabled&&a.has_track){const t=document.createElement('a');t.className='rm-track-link';t.href='/activity-track?id='+a.id;t.textContent='轨迹';li.append(document.createTextNode(' · '),t);}
@@ -46,10 +53,14 @@ async function rmDetail(){
   const a=d.activity;
   const fields=document.getElementById('activityFields'); if(!fields)return;
   fields.replaceChildren();
-  for(const [label,value] of [['开始时间（UTC）',a.start_time],['运动',rmSport(a)],['距离（m）',a.distance_m],['时长（s）',a.duration_s],['平均心率（bpm）',a.avg_hr],['来源',rmSource(a.source)],['文件 SHA-256',a.file_sha256],
+  const m=rmActivityMetrics(a);
+  for(const [label,value,raw] of [['开始时间',rmLocalTime(a.start_time),a.start_time&&'UTC '+a.start_time],['运动',rmSport(a)],
+    ['距离',m.distance,a.distance_m!=null&&a.distance_m+' m'],['时长',m.duration,a.duration_s!=null&&a.duration_s+' s'],
+    ['均配',m.pace],['平均心率（bpm）',a.avg_hr],['来源',rmSource(a.source)],['文件 SHA-256',a.file_sha256],
     // r40：仅容错标记行出现该字段（notes 恰为系统常量；正常行 notes≠常量 → 零节点，与基线一致）。
     ...(a.notes===RM_CRC_TOLERANT_NOTE?[['数据完整性',RM_CRC_TOLERANT_NOTE]]:[])]){
     const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value??'未知';dd.style.overflowWrap='anywhere';fields.append(dt,dd);
+    if(raw){const sub=document.createElement('small');sub.className='rm-evidence d-block';sub.textContent=raw;dd.append(sub);}
   }
   rmRenderLaps(d);
   document.getElementById('activityDetail').hidden=false;
@@ -58,7 +69,7 @@ async function rmDetail(){
 // r22 逐圈表：仅在详情 API 开态广告 laps_enabled 时渲染（关态响应无该键 → 一个节点都不建，
 // 页面 DOM 与基线逐字相同）。圈值一律取库里的设备记录原样：缺测显示「—」，绝不插算/反推；
 // 配速＝duration_s/(distance_m/1000) 现算，距离或缺时长即「—」。全 textContent，无 innerHTML。
-const RM_LAP_COLUMNS=[['圈序号',''],['开始时间（UTC）',''],['距离（m）','num'],['时长（s）','num'],['配速','num'],['平均心率（bpm）','num']];
+const RM_LAP_COLUMNS=[['圈序号',''],['开始时间',''],['距离（m）','num'],['时长（s）','num'],['配速','num'],['平均心率（bpm）','num']];
 function rmLapText(value){return value==null?'—':String(value);}
 function rmLapPaceText(lap){
   if(!lap||lap.distance_m==null||lap.duration_s==null||!(lap.distance_m>0))return '—';
@@ -139,7 +150,7 @@ function rmLapsPanelDom(laps, lapHygiene){
         for(var cellIdx=0;cellIdx<6;cellIdx++){
           var cellVal;
           if(cellIdx===0)cellVal=String(ol.lap_index);
-          else if(cellIdx===1)cellVal=rmLapText(ol.start_time);
+          else if(cellIdx===1)cellVal=ol.start_time?rmLocalTime(ol.start_time):'—';
           else if(cellIdx===2)cellVal=rmLapText(ol.distance_m);
           else if(cellIdx===3)cellVal=rmLapText(ol.duration_s);
           else if(cellIdx===4)cellVal=rmLapPaceText(ol);
@@ -157,7 +168,7 @@ function rmLapsPanelDom(laps, lapHygiene){
       for(var cellIdx2=0;cellIdx2<6;cellIdx2++){
         var cellVal2;
         if(cellIdx2===0)cellVal2=String(lap.lap_index);
-        else if(cellIdx2===1)cellVal2=rmLapText(lap.start_time);
+        else if(cellIdx2===1)cellVal2=lap.start_time?rmLocalTime(lap.start_time):'—';
         else if(cellIdx2===2)cellVal2=rmLapText(lap.distance_m);
         else if(cellIdx2===3)cellVal2=rmLapText(lap.duration_s);
         else if(cellIdx2===4)cellVal2=th?rmLapPaceTextHygiene(lap,th):rmLapPaceText(lap);
@@ -179,7 +190,7 @@ function rmRenderLaps(detail){
   const stale=document.getElementById('activityLaps');if(stale)stale.remove();
   if(!detail||detail.laps_enabled!==true)return null;   // 关态：零 DOM 变化
   const panel=rmLapsPanelDom(detail.laps, detail.lap_hygiene||null);
-  const evidence=host.querySelector?host.querySelector('.rm-evidence'):null;
+  const evidence=host.querySelector?host.querySelector(':scope > .rm-evidence'):null;
   if(evidence)host.insertBefore(panel,evidence);else host.append(panel);
   return panel;
 }
@@ -199,7 +210,7 @@ async function rmDashboard(){
   const adviceEntry=document.getElementById('adviceEntry'); if(adviceEntry) adviceEntry.hidden=!d.training_advice_enabled;
 
   rmText('weeklyKm',!d.weekly_evidence.length?'暂无记录':d.weekly_km==null?'距离缺测':d.weekly_km+' km');
-  rmText('weeklyEvidence',`周起点 ${d.weekly_start} / ${d.week_timezone} · 来源活动 #${d.weekly_evidence.join(', #')||'无'} · 未核验${d.weekly_missing_distance?'；存在缺失距离':''}`);
+  rmText('weeklyEvidence',`周起点 ${d.weekly_start?.slice(0,10)||'未知'} / ${d.week_timezone} · 来源活动 #${d.weekly_evidence.join(', #')||'无'} · 未核验${d.weekly_missing_distance?'；存在缺失距离':''}`);
   rmActivityList('recentActivities',d.recent_activities,d.track_map_enabled,d.facet_charts_enabled,d.zones_enabled);rmText('dashboardNotice',d.notice);
 
 }
@@ -266,11 +277,11 @@ async function rmHealthCard(){
 const rmAutoStateText = a => {
   let head;
   if(a.state==='off') head='未启用';
-  else if(a.state==='backoff') head='退避中，'+a.backoff_until+' 后重试';
-  else if(a.state==='scheduled') head='下次同步 '+a.next_run_at;
+  else if(a.state==='backoff') head='退避中，'+rmLocalTime(a.backoff_until)+' 后重试';
+  else if(a.state==='scheduled') head='下次同步 '+rmLocalTime(a.next_run_at);
   else head='已启用，等待排程';
-  const parts=[head,'上次成功 '+(a.last_success_at||'无')];
-  if(a.last_error_at) parts.push('上次失败 '+a.last_error_at+(a.error_summary?'（'+a.error_summary+'）':''));
+  const parts=[head,'上次成功 '+(a.last_success_at?rmLocalTime(a.last_success_at):'无')];
+  if(a.last_error_at) parts.push('上次失败 '+rmLocalTime(a.last_error_at)+(a.error_summary?'（'+a.error_summary+'）':''));
   parts.push('今日预算 '+a.budget_used+'/'+a.budget_limit);
   return parts.join(' · ');
 };
@@ -361,7 +372,7 @@ async function rmGarmin(){
   async function status(){
     const s=await rmAPI('/garmin');
     rmText('garminState',`${s.status} · ${s.mode||'无连接'} · 有效期 ${s.expiry||'未知'}（用户声明）${s.renewal_due?' · 请续期':''}`);
-    rmText('garminSyncState',s.sync && s.sync.last_run_at ? `最近同步 ${s.sync.last_run_at} / ${s.sync.status} ${s.sync.error||''}` : '尚无同步记录');
+    rmText('garminSyncState',s.sync && s.sync.last_run_at ? `最近同步 ${rmLocalTime(s.sync.last_run_at)} / ${s.sync.status} ${s.sync.error||''}` : '尚无同步记录');
     document.getElementById('garminSync').disabled=['disconnected','expired'].includes(s.status);
     const autoPanel=document.getElementById('garminAutoSync');
     const legacyNote=document.getElementById('garminAutoLegacy');
@@ -408,6 +419,13 @@ async function rmReady(){
       rmHealthCard().catch(()=>{});
       window.addEventListener('hashchange',()=>rmDetail().catch(e=>rmText('runningStatus',e.message)));
       document.getElementById('moreActivities').onclick=()=>{rmOffset+=50;rmLoadActivities().catch(e=>rmText('runningStatus',e.message));};
+      for(const id of ['fitFile','garminZipFile']){
+        const input=document.getElementById(id);
+        input.onchange=()=>{
+          const file=input.files[0];
+          rmText(id+'Info',file?`${file.name} · ${file.size.toLocaleString('zh-CN')} B`:'');
+        };
+      }
       document.getElementById('fitForm').onsubmit=async e=>{
         e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;
         try{const d=await rmAPI('/activities/import',{method:'POST',body:new FormData(e.target)});rmText('runningStatus',d.duplicate?'重复活动，未再次导入。':'导入完成，摘要未经独立核验。');rmOffset=0;await rmLoadActivities();location.hash=String(d.activity.id);}catch(e){rmText('runningStatus',e.message);}finally{button.disabled=false;}
@@ -659,7 +677,7 @@ async function rmWeekly(){
 /* 训练统计仪表盘（P2 第四切片）：月/年聚合＋PB＋12 周趋势。全部 textContent 插入，不插服务器 HTML；图表为内联 SVG，离线可用。 */
 const rmFmtKm = v => v==null ? '—' : v.toFixed(2)+' km';
 const rmFmtDur = s => { if(s==null) return '—'; const h=Math.floor(s/3600), m=Math.round((s%3600)/60); return h ? h+' 时 '+m+' 分' : m+' 分'; };
-const rmFmtPace = p => { if(p==null) return '—'; const m=Math.floor(p/60), s=Math.round(p%60); return m+'\u2032'+String(s).padStart(2,'0')+'\u2033/km'; };
+const rmFmtPace = p => { if(p==null) return '—'; const sec=Math.round(p); return Math.floor(sec/60)+'′'+String(sec%60).padStart(2,'0')+'″/km'; };
 function rmBarChart(el, bars, unit) {
   const W=760,H=230,pad=30,svgNS='http://www.w3.org/2000/svg';
   const slot=(W-pad*2)/bars.length, bw=Math.min(46,slot*0.62);
@@ -671,6 +689,9 @@ function rmBarChart(el, bars, unit) {
   svg.setAttribute('aria-label',bars.map(b=>b.label+'：'+(b.value==null?(b.note||'缺测'):(b.value===0?'暂无记录':b.value.toFixed(2)+' '+unit))).join('；'));
   const base=document.createElementNS(svgNS,'line');
   base.setAttribute('x1',pad-6);base.setAttribute('x2',W-pad+6);base.setAttribute('y1',H-pad);base.setAttribute('y2',H-pad);base.setAttribute('stroke','currentColor');base.setAttribute('opacity','0.4');
+  const axis=document.createElementNS(svgNS,'text');
+  axis.setAttribute('x',4);axis.setAttribute('y',16);axis.textContent=unit;
+  svg.append(axis);
   svg.append(base);
   bars.forEach((b,i)=>{
     const x=pad+slot*i+(slot-bw)/2;
@@ -685,7 +706,8 @@ function rmBarChart(el, bars, unit) {
     }
     const note=document.createElementNS(svgNS,'text');
     note.setAttribute('x',x+bw/2);note.setAttribute('y',H-pad-8);note.setAttribute('text-anchor','middle');note.setAttribute('font-size','10');
-    note.textContent=b.value==null?(b.note||'—'):(b.value===0?'暂无记录':'');
+    note.textContent=b.value==null?(b.note||'—'):(b.value===0?'暂无记录':b.value.toFixed(2));
+    if(b.value>0){note.setAttribute('y',H-pad-Math.max(2,(H-pad-24)*b.value/max)-6);note.setAttribute('font-size','15');}
     svg.append(note);
     const label=document.createElementNS(svgNS,'text');
     label.setAttribute('x',x+bw/2);label.setAttribute('y',H-pad+16);label.setAttribute('text-anchor','middle');label.setAttribute('font-size','11');
