@@ -382,7 +382,7 @@ def _table_fingerprints(db_path, skip=()):
 
 
 def test_v18_to_v19_migration_real_db(env, tmp_path):
-    assert SCHEMA_VERSION == 19
+    assert SCHEMA_VERSION == 20
     db = tmp_path / 'advice-v19.db'
     store = RunningStore(db)
     _seed(store, 1)
@@ -399,7 +399,7 @@ def test_v18_to_v19_migration_real_db(env, tmp_path):
     again = RunningStore(db)                               # v19 代码重开：无条件 additive 迁移
     after = _table_fingerprints(db, skip=('advice_ack',))  # 旧数据逐表比对（新表除外，单独断言在位）
     with again.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 19
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert conn.execute("SELECT name FROM sqlite_master WHERE type='table' "
                             "AND name='advice_ack'").fetchone() is not None
         assert conn.execute('SELECT COUNT(*) FROM advice_ack').fetchone()[0] == 0
@@ -430,10 +430,10 @@ def test_v18_to_v19_migration_real_db(env, tmp_path):
         rs_mod.SCHEMA_VERSION = old
     back = RunningStore(db)                                # 再升回 v19：幂等（新表留存、无重复建表）
     with back.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 19
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert conn.execute('SELECT COUNT(*) FROM advice_ack').fetchone()[0] == 1
     again2 = RunningStore(db)
     with again2.conn() as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 19
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert conn.execute('SELECT COUNT(*) FROM advice_ack').fetchone()[0] == 1
     assert [p.name for p in db.parent.iterdir()].count(db.name + '.bak-v18') == 1   # 重跑不重复备份

@@ -126,7 +126,7 @@ def test_view_survives_unreadable_declaration_file_and_missing_root(tmp_path):
                               inventory=ft.scan_switches(missing),
                               claims=ft.parse_capability_claims(missing),
                               environ={}, config={})
-    assert view['summary']['capabilities'] == len(release_info.CAPABILITIES) == 43
+    assert view['summary']['capabilities'] == len(release_info.CAPABILITIES) == 45
     assert view['summary']['unresolved_gated'] and view['summary']['distorted'] == 0
 
 
@@ -328,7 +328,7 @@ def test_real_health_endpoint_serves_flags_without_touching_capabilities_bytes(p
     out = probe_out
     assert out['caps_sha_stable'] is True, out
     assert out['flags_present'] is True
-    assert out['caps_key_count'] == 43 and out['version_stable'] is True
+    assert out['caps_key_count'] == 45 and out['version_stable'] is True
     # 关态：声明与运行态一致（无失真）；开态：声明不动，flags 说 on。
     assert out['off_share_card'] == 'gated-default-off' and out['off_effective'] == 'off'
     assert out['on_share_card'] == 'gated-default-off' and out['on_effective'] == 'on'
@@ -342,12 +342,12 @@ def test_real_health_endpoint_survives_junk_scan_tree(probe_out):
 
     r47 票 A 的镜像级 500 就是这条路径炸的（基底遗留 284 个 ``._*``，89 个 ``._*.py`` 被
     ``*.py`` glob 命中）。只读健康面被一个杂散文件打穿＝不可让步的缺陷，故门在**端点**上验，
-    不停在单元测试：垃圾根下 43 项能力齐、22 个门控项全部落 unknown（unresolved／n/a）、
+    不停在单元测试：垃圾根下 45 项能力齐、22 个门控项全部落 unknown（unresolved／n/a）、
     读不出的开关缺席、capabilities 对象字节仍等于发版钉值。
     """
     out = probe_out
     assert out['junk_status'] == 200, out
-    assert out['junk_cap_count'] == 43, out
+    assert out['junk_cap_count'] == 45, out
     assert out['junk_declared_gated'] == out['junk_unresolved_gated'] == 22, out
     assert out['junk_switch_count'] == 0, out
     assert out['junk_caps_sha_stable'] is True, out

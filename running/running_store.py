@@ -71,7 +71,7 @@ MAX_NOTES = 2000
 MAX_GEAR_NAME = 120
 MAX_JOURNAL_BODY = 20000
 MAX_ROUTE_NAME = 80
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 
 # 字段级加密旗标：默认关（关闭时对现有行为逐字节不变，不加解密、不改写库）。
 # 开启后 journal.private_notes 写入加密、读时解密；密文自识别（enc:v1: 前缀），双读兼容历史明文。
@@ -131,6 +131,14 @@ BASE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS garmin_connection (
       user_id INTEGER PRIMARY KEY, key_encrypted TEXT NOT NULL,
       key_expiry TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS garmin_sync_runs (
+      id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES garmin_connection(user_id) ON DELETE CASCADE,
+      trigger_kind TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
+      received INTEGER NOT NULL, imported INTEGER NOT NULL, duplicate INTEGER NOT NULL,
+      skipped INTEGER NOT NULL, failed INTEGER NOT NULL, status TEXT NOT NULL, error_category TEXT,
+      CHECK(received = imported + duplicate + skipped + failed));
+    CREATE INDEX IF NOT EXISTS garmin_sync_runs_owner ON garmin_sync_runs(user_id,id);
+    CREATE INDEX IF NOT EXISTS garmin_sync_runs_status ON garmin_sync_runs(user_id,status,id);
     CREATE TABLE IF NOT EXISTS sync_state (
       user_id INTEGER PRIMARY KEY, last_run_at TEXT, status TEXT, error TEXT,
       auto_enabled INTEGER NOT NULL DEFAULT 0,

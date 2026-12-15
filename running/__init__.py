@@ -20,7 +20,7 @@ DELETION_ORDER = ('gear_activity', 'gear_default', 'journal_revisions', 'laps',
                   'training_plan', 'garmin_import_jobs', 'video_asset', 'nutrition_pref',
                   'health_shards', 'advice_ack',
                   'activities', 'activity_revisions', 'gear', 'journal',
-                  'garmin_connection', 'sync_state')
+                  'garmin_sync_runs', 'garmin_connection', 'sync_state')
 
 
 def register_running(app, data_dir='data', limiter=None):
@@ -132,6 +132,11 @@ def register_running(app, data_dir='data', limiter=None):
         _wh_timeout = 5.0
     app.config.setdefault('WEBHOOK_TIMEOUT_S', _wh_timeout)
     app.config.setdefault('WEBHOOK_ALLOW_LAN', os.environ.get('WEBHOOK_ALLOW_LAN') == '1')
+    # 启动自检（2026-12-07 断链两月静默事故）：配置生效时后台一次性 TCP 建连，
+    # 端点宕/配置错在启动日志与 stats 里留痕；旗标关＝零调用零行为（与投递同纪律）。
+    if app.config.get('WEBHOOK_ENABLED'):
+        from running import webhook as _wh_mod
+        _wh_mod.startup_check(app)
     if app.config['GARMIN_ZIP_IMPORT_ENABLED']:
         # 旗标开：请求体上限须容纳导出 ZIP（默认 200MB；生产与 Caddy request_body 协调）。
         # 旗标关：不触碰 MAX_CONTENT_LENGTH（零行为变化）。

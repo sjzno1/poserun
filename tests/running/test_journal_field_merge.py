@@ -150,7 +150,7 @@ def test_migration_v15_to_v16_additive_backfill_and_backup(tmp_path):
     old = tmp_path / 'old' / 'running.db'
     _make_v15_db(old)
     store = RunningStore(old)
-    assert SCHEMA_VERSION == 19
+    assert SCHEMA_VERSION == 20
     with store.conn() as conn:
         assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert {'revision', 'deleted_at', 'field_stamps_json'} <= {r[1] for r in conn.execute('PRAGMA table_info(journal)')}

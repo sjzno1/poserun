@@ -158,7 +158,7 @@ def store(tmp_path):
 
 
 def test_schema_v12_video_asset_table(store):
-    assert SCHEMA_VERSION == 19
+    assert SCHEMA_VERSION == 20
     conn = sqlite3.connect(str(store.path))
     try:
         assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION

@@ -16,6 +16,7 @@ pytest.importorskip('playwright')
 from playwright.sync_api import sync_playwright, expect  # noqa: E402
 from werkzeug.serving import make_server  # noqa: E402
 
+from _restore_gate import wait_restore
 from running.preview import create_app  # noqa: E402
 
 BJT = timezone(timedelta(hours=8))
@@ -285,7 +286,8 @@ def test_advice_isolation_browser(tmp_path):
             with page.expect_navigation(wait_until='load'):
                 page.locator('#navLogoutBtn').evaluate('(e)=>e.click()')
             page.goto(base + '/training-advice')
-            login('advice_b')
+            # 登录成功触发 location.reload()；遮罩消失时 taLoad 可能还没返回。
+            wait_restore(page, lambda: login('advice_b'), ('#adviceEmpty', '#adviceList'))
             expect(page.locator('#adviceEmpty')).to_be_visible(timeout=15000)
             expect(page.locator('#adviceEmpty')).to_have_text(NO_DATA)
             assert page.locator('#adviceList li.ta-item').count() == 0

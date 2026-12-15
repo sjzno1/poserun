@@ -127,7 +127,7 @@ def test_date_range_inclusive_and_bounded():
 # ---------- schema（health_shards 于 v15 引入；现 SCHEMA_VERSION=16）----------
 
 def test_schema_v15_health_shards_table():
-    assert SCHEMA_VERSION == 19
+    assert SCHEMA_VERSION == 20
     d = tempfile.mkdtemp()
     s = RunningStore(d + '/r.db')
     with s.conn() as c:

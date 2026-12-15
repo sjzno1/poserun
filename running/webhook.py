@@ -15,6 +15,9 @@ POST 一条带 HMAC-SHA256 签名的 JSON 事件。
   业务；业务路径上只做 O(1) 的 acquire_nowait，不做任何网络 I/O。
 - 失败不阻塞主流程：超时（默认 5s）＋吞错＋记日志；日志只记异常类型，
   **不记录 URL 与异常文本**（endpoint 含内网拓扑，属隐私）。
+- 投递可见性（2026-12-07 断链两月静默事故）：stats() 纯计数＋最后失败类型（同隐私
+  契约，无 URL/host），启动时 startup_check 做一次 TCP 自检；两者仅让失效「可见」，
+  不改变吞错不阻塞的投递语义。
 - 最小字段：活动 id、owner、开始时间、来源、距离/时长/配速（库内权威值），
   不发 avg_hr 等非必需字段；不新造数据模型。
 - 幂等：event_id 由 (activity_id, imported_at) 派生，重复投递可被下游识别。
@@ -31,7 +34,9 @@ import http.client
 import ipaddress
 import json
 import logging
+import socket
 import threading
+import time
 from urllib.parse import urlsplit
 
 log = logging.getLogger('running.webhook')
@@ -52,6 +57,52 @@ _RFC1918_NETS = [ipaddress.ip_network(n) for n in
                  ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')]
 
 _slots = threading.BoundedSemaphore(MAX_CONCURRENT)
+
+# ── 投递可见性计数器（2026-12-07 断链两月静默事故后新增，纯内存，重启归零）──
+# 与日志隐私契约同源：只记计数与异常类型，绝不落 URL/host/path（内网拓扑隐私）。
+_lock = threading.Lock()
+STATS = {'dispatched': 0, 'ok': 0, 'fail': 0, 'dropped': 0, 'rejected': 0,
+         'last_fail': '', 'last_fail_at': 0.0}
+
+
+def stats():
+    """投递可见性快照（供 /api/health 呈现与排障）。字段全部非敏感。"""
+    with _lock:
+        return dict(STATS)
+
+
+def public_stats():
+    """匿名 health 仅投影计数和有限类别；不透传时间、任意异常类名或未来字段。"""
+    snapshot = stats()
+    result = {key: snapshot[key] for key in ('dispatched', 'ok', 'fail', 'dropped', 'rejected')}
+    reason = snapshot['last_fail']
+    if reason in ('', 'policy'):
+        category = reason
+    elif reason.startswith('http:'):
+        category = 'http'
+    else:
+        prefix = 'startup:' if reason.startswith('startup:') else ''
+        kind = reason[len(prefix):]
+        if kind not in ('TimeoutError', 'ConnectionRefusedError', 'ConnectionResetError',
+                        'OSError', 'SSLError', 'RemoteDisconnected'):
+            kind = 'other'
+        category = prefix + kind
+    return {**result, 'last_fail': category}
+
+
+def _reset_stats():
+    """测试钩子：归零计数器。生产路径不得调用。"""
+    with _lock:
+        for k in list(STATS):
+            STATS[k] = 0.0 if k == 'last_fail_at' else (0 if k != 'last_fail' else '')
+
+
+def _bump(key, last_fail=None):
+    with _lock:
+        STATS[key] = STATS.get(key, 0) + 1
+        if last_fail is not None:
+            STATS['last_fail'] = last_fail
+            STATS['last_fail_at'] = time.time()
 
 
 def sign(secret, body):
@@ -180,11 +231,14 @@ def _post_once(cfg, body, signature):
         except OSError:
             pass
         if 200 <= status < 300:
+            _bump('ok')
             return True, 'delivered'
         # 3xx 不跟随（http.client 原生不重定向）；其余非 2xx 同样终止。
+        _bump('fail', 'http:%d' % status)
         return False, 'http-status:%d' % status
     except Exception as exc:  # noqa: BLE001 — 吞错不阻塞是契约要求
         # 只记异常类型：不记录 URL 与异常文本（endpoint 属内网拓扑隐私）。
+        _bump('fail', type(exc).__name__)
         log.warning('webhook 投递失败（不阻塞主流程）：%s', type(exc).__name__)
         return False, 'error:' + type(exc).__name__
     finally:
@@ -214,6 +268,7 @@ def deliver(app, row, owner_id):
         allowed, why = _endpoint_allowed(cfg['endpoint'], cfg['allow_lan'])
         if not allowed:
             # 端点被拒：不记录 URL（隐私），只记拒绝原因类型。
+            _bump('rejected', 'policy')
             log.warning('webhook 端点被安全策略拒绝：%s', why)
             return False, 'endpoint-rejected'
         event = build_event(row, owner_id, row.get('imported_at'))
@@ -221,8 +276,11 @@ def deliver(app, row, owner_id):
                           separators=(',', ':')).encode('utf-8')
         signature = sign(cfg['secret'], body)
         if not _slots.acquire(blocking=False):
+            _bump('dropped')
             log.warning('webhook 投递槽位饱和，丢弃事件（不阻塞业务）')
             return False, 'dropped:saturated'
+
+        _bump('dispatched')
 
         def _worker():
             try:
@@ -234,3 +292,37 @@ def deliver(app, row, owner_id):
         return True, 'dispatched'
     except Exception:  # noqa: BLE001 — 外推失败不得影响活动入库
         return False, 'error'
+
+
+def startup_check(app):
+    """启动自检：配置生效时后台一次性 TCP 建连（不阻塞启动、不投递任何数据）。
+
+    2026-12-07 断链两月静默事故的直接教训：投递在 daemon 线程且吞错，端点失效时
+    没有真实活动就永远无信号。启动自检把「配置错/接收端宕」变成启动即可见的 warning
+    与 fail 计数（last_fail=startup:<type>）。隐私契约同投递日志：只记类型，不落 host/URL。
+    """
+    cfg = _resolve_config(app)
+    if cfg is None:
+        return
+
+    def _check():
+        try:
+            allowed, why = _endpoint_allowed(cfg['endpoint'], cfg['allow_lan'])
+            if not allowed:
+                _bump('rejected', 'policy')
+                log.warning('webhook 启动自检被安全策略拒绝：%s', why)
+                return
+            parts = urlsplit(cfg['endpoint'])
+            port = parts.port or (443 if parts.scheme == 'https' else 80)
+            try:
+                s = socket.create_connection((parts.hostname, port), timeout=5)
+            except Exception as exc:
+                _bump('fail', 'startup:' + type(exc).__name__)
+                log.warning('webhook 启动自检建连失败（端点不可达）：%s', type(exc).__name__)
+                return
+            s.close()
+            log.info('webhook 启动自检建连 ok')
+        except Exception:  # noqa: BLE001 — 自检绝不影响启动
+            pass
+
+    threading.Thread(target=_check, name='running-webhook-probe', daemon=True).start()

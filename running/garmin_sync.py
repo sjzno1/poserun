@@ -152,7 +152,30 @@ def auto_sync_view(store, uid, now=None):
                 budget_limit=DAILY_BUDGET)
 
 
-def perform_sync(app, store, uid, vault, enforce=True, now=None, fit_download=False):
+def perform_sync(app, store, uid, vault, enforce=True, now=None, fit_download=False, automatic=False):
+    if not app.config.get('POSE_GARMIN_LEDGER_ENABLED', False):
+        return _sync(app, store, uid, vault, enforce, now, fit_download, None)
+    from .garmin_ledger import SyncRun
+    run = SyncRun(store, uid, automatic)
+    try:
+        result = _sync(app, store, uid, vault, enforce, now, fit_download, run)
+    except (SyncNotConnected, SyncConnectionExpired, SyncCoolingDown):
+        # 未通过连接/冷却检查，不是一次执行；不覆盖最近运行。
+        raise
+    except SyncBudgetExhausted:
+        run.finish('budget')
+        raise
+    except SyncFailure:
+        run.finish(run.reason or 'upstream')
+        raise
+    except Exception:
+        run.finish('internal')
+        raise
+    run.finish(None)
+    return result
+
+
+def _sync(app, store, uid, vault, enforce, now, fit_download, run):
     """手动/自动共用同步链路：同一 adapter、同一日预算计数、同一冷却规则、同一幂等入库。
     返回 {'added': int, 'received': int}（fit_download=True 且产生新活动时另含
     'fit_downloads': [{'activity_id','status'}, ...]）。
@@ -187,18 +210,31 @@ def perform_sync(app, store, uid, vault, enforce=True, now=None, fit_download=Fa
         while True:
             _page = api.list_activities(start=_start, limit=_PAGE)
             rows.extend(_page)
+            if run:
+                run.received = len(rows)
             if len(_page) < _PAGE or len(rows) >= 100:
                 break
             _start += _PAGE
         added = 0
         new_ids = []
         for item in rows:
+            if run:
+                run.processing = True
             norm = _normalize(row['mode'], item)
             _, created = store.add(uid, norm)
             added += int(created)
+            if run:
+                run.processing = False
+                run.imported = added
+                run.duplicate += int(not created)
             if created:
                 new_ids.append(norm['garmin_activity_id'])
     except (GarminError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        if run:
+            if isinstance(exc, GarminError):
+                run.reason = 'authorization' if exc.status in (401, 403) else 'upstream'
+            else:
+                run.reason = 'format' if run.processing else 'connection'
         # SyncBudgetExhausted 不在此捕获集内，直接上抛给调用方（手动→429，调度→退避至次日）。
         with store.conn() as conn:
             if isinstance(exc, GarminError) and exc.status in (401, 403):
@@ -313,8 +349,10 @@ class AutoSyncScheduler:
             try:
                 # 切片A：旗开（GARMIN_AUTO_SYNC_ENABLED 且 GARMIN_API_FIT_ENABLED）时对
                 # 新活动补 FIT 下载+导入；调度器仅在自动同步旗标开时启动，任一旗标关＝零行为。
+                ledger = self.app.config.get('POSE_GARMIN_LEDGER_ENABLED', False)
                 result = perform_sync(self.app, self.store, uid, self.vault, enforce=True, now=now,
-                                      fit_download=bool(self.app.config.get('GARMIN_API_FIT_ENABLED', False)))
+                                      fit_download=bool(self.app.config.get('GARMIN_API_FIT_ENABLED', False)),
+                                      **({'automatic': True} if ledger else {}))
             except SyncBudgetExhausted:
                 self._mark_budget_exhausted(uid, now)
                 return

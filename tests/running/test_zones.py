@@ -57,7 +57,7 @@ def login(client, auth, username):
 # ---------- schema v8：additive zone_thresholds ----------
 
 def test_schema_v8_additive_zone_thresholds(store):
-    assert SCHEMA_VERSION == 19
+    assert SCHEMA_VERSION == 20
     with store.conn() as conn:
         assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         cols = {r[1] for r in conn.execute('PRAGMA table_info(zone_thresholds)')}

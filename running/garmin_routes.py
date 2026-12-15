@@ -21,6 +21,11 @@ def make_garmin_blueprint(app, store, data_dir):
     bp=Blueprint('running_garmin',__name__,url_prefix='/api/running/garmin')
     vault=KeyVault(data_dir, use_keyring=app.config.get('GARMIN_USE_KEYRING',True))
     app.extensions['running_garmin_vault']=vault
+    # 私有开关仅供登录态佳明页，不扩展匿名 health 的开关清单。
+    ledger_setting = os.environ.get('POSE_GARMIN_LEDGER_ENABLED')
+    if app.config.setdefault('POSE_GARMIN_LEDGER_ENABLED', ledger_setting == '1'):
+        from .garmin_ledger import register_page
+        register_page(app)
 
     def connection(uid):
         with store.conn() as conn:
@@ -77,6 +82,9 @@ def make_garmin_blueprint(app, store, data_dir):
                      sync=dict(sync) if sync else None,notice=ENDPOINT_NOTICE)
         if auto_sync_flag():
             payload['auto_sync']=auto_sync_view(store,uid)
+        if app.config.get('POSE_GARMIN_LEDGER_ENABLED', False):
+            from .garmin_ledger import ledger_view
+            payload['sync_ledger'] = ledger_view(store, uid, payload.get('auto_sync'))
         if lap_backfill_flag():
             # r23 additive：仅旗标开时多一个 lap_backfill 键（关态响应键集与基线逐字节相同）。
             payload['lap_backfill']=lap_backfill_view(store,uid)

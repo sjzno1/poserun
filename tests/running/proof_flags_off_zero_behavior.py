@@ -108,7 +108,7 @@ check('health_shards 表存在（additive）', hs_exists is not None)
 check('health_shards 表为空（零写入）', hs_count == 0, 'count=%d' % hs_count)
 
 # 6) 版本/能力
-check('VERSION 2.31.4', VERSION == '2.31.4', VERSION)
+check('VERSION 2.32.0', VERSION == '2.32.0', VERSION)
 check('CAPABILITIES 含 r24 扩围＋r25 海拔标记（均无新旗标）',
       CAPABILITIES.get('lap_backfill_legacy_scope') == 'additive-no-new-flag'
       and CAPABILITIES.get('elevation_backfill') == 'additive-no-new-flag',
@@ -360,6 +360,10 @@ check('flag LAP_BACKFILL_ENABLED config 默认关',
 r = c.post('/api/running/garmin/lap-backfill', json={})
 check('关态：补采端点无连接 404', r.status_code == 404, 'status=%d' % r.status_code)
 _body = c.get('/api/running/garmin').json
+check('POSE_GARMIN_LEDGER_ENABLED 默认关', app.config['POSE_GARMIN_LEDGER_ENABLED'] is False)
+check('关态无台账字段和面板', 'sync_ledger' not in _body and 'garminLedger' not in c.get('/garmin.html').get_data(as_text=True))
+with store.conn() as _ledger_conn:
+    check('关态无台账行', _ledger_conn.execute('SELECT COUNT(*) FROM garmin_sync_runs').fetchone()[0] == 0)
 check('关态：佳明状态无 lap_backfill 键（键集＝基线）',
       'lap_backfill' not in _body and sorted(_body) in (
           ['days_remaining', 'expiry', 'mode', 'notice', 'renewal_due', 'status', 'sync'],
@@ -548,7 +552,7 @@ check('r27 开态：lap 行数值不变（distance_m=150.0）',
       _hyg_on_laps[2]['distance_m'] == 150.0, str(_hyg_on_laps[2]['distance_m']))
 
 # 版本与能力
-check('r27 VERSION==2.31.4', VERSION == '2.31.4', VERSION)
+check('r27 VERSION==2.32.0', VERSION == '2.32.0', VERSION)
 check('r27 CAPABILITIES 含 lap_hygiene:gated-default-off',
       CAPABILITIES.get('lap_hygiene') == 'gated-default-off',
       str(CAPABILITIES.get('lap_hygiene')))
@@ -563,38 +567,35 @@ check('r27 双关态：响应键集＝基线（无 laps_enabled、无 lap_hygien
 
 # ── r41（2.30.0 发版票 A）：版本钉＋新能力 fit_crc_tolerant 静态声明钉；2.31.0／2.31.1／2.31.2 票 A 顺延 ──
 from release_info import SOURCE_COMMIT  # noqa: E402
-check('r41 VERSION==2.31.4', VERSION == '2.31.4', VERSION)
-check('r41→r58 SOURCE_COMMIT==b6ed320（实值短 sha，非 HEAD/占位符）', SOURCE_COMMIT == 'b6ed320', SOURCE_COMMIT)
+check('r41 VERSION==2.32.0', VERSION == '2.32.0', VERSION)
+check('r41→r66 SOURCE_COMMIT==dc3e301（实值短 sha，非 HEAD/占位符）', SOURCE_COMMIT == 'dc3e301', SOURCE_COMMIT)
 check('r41 CAPABILITIES 含 fit_crc_tolerant:gated-default-off',
       CAPABILITIES.get('fit_crc_tolerant') == 'gated-default-off',
       str(CAPABILITIES.get('fit_crc_tolerant')))
 check('r42c CAPABILITIES 含 advice_ack:gated-default-off（2.31.0 发版钉键）',
       CAPABILITIES.get('advice_ack') == 'gated-default-off',
       str(CAPABILITIES.get('advice_ack')))
-check('r42c CAPABILITIES 键数 43（基线 42＋本票 1，键集漂移＝越界）',
-      len(CAPABILITIES) == 43, 'len=%d' % len(CAPABILITIES))
-# r47（2.31.1 票 A）：r45 会话恢复修复与 r46 flags 只读视图均不改能力键集，故 43 键
-# 与下方 off_caps 字节钉值原样有效；此处再钉一次，键数或字节动＝发版越界。
-check('r47 CAPABILITIES 键数仍 43（2.31.1 无新增能力键，flags 视图不占声明位）',
-      len(CAPABILITIES) == 43, 'len=%d' % len(CAPABILITIES))
+check('r66 webhook_observability', CAPABILITIES.get('webhook_observability') == 'additive-no-new-flag',
+      str(CAPABILITIES.get('webhook_observability')))
+check('r66 garmin_sync_ledger', CAPABILITIES.get('garmin_sync_ledger') == 'additive-v20',
+      str(CAPABILITIES.get('garmin_sync_ledger')))
+check('r42c→r66 CAPABILITIES 键数 45（基线 43＋本票 2）',
+      len(CAPABILITIES) == 45, 'len=%d' % len(CAPABILITIES))
+check('r47→r66 CAPABILITIES 键数 45（flags 视图不占声明位）',
+      len(CAPABILITIES) == 45, 'len=%d' % len(CAPABILITIES))
 # 端点级动态态（health 随旗标 enabled／gated-default-off）由
 # tests/running/test_release_2300_capability.py（pytest 层）与发版关态差分钉死；
 # 本脚本不导入 app.py（P1 preview 层），维持既有隔离口径。
 
 import json
 
-# Captured from the 2.31.0 release tree's real /api/health with both flags unset
-# (= c18b783's 42-key off-state bytes + declared advice_ack addition, re-probed by
-# r41_health_probe.py on 2026-12-07); hash wire bytes, not a parsed/re-serialized
-# dict. Keep app imports out of the proof process.
-# 2.31.1（r47 票 A）：CAPABILITIES 键集与 app.py 的 capabilities 组装逐字节未动（r46 只新增
-# 与之并列的 flags 键），故此钉值有意不搬——G4 原样通过即「声明面零变化」的证据。
+# 2.32.0：r41_health_probe.py 实采关态 45 键 capabilities 原始字节，不重序列化。
 tree = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 probe = subprocess.check_output([sys.executable, os.path.join(tree, 'tests/running/r41_health_probe.py'),
                                  tree, '0'], text=True, timeout=180)
 off_hash = json.loads(probe.splitlines()[-1])['off_caps_sha256']
-check('coach off: /api/health capabilities bytes == 2.31.0 release pin',
-      off_hash == '605f8137295a8b349611708b73785d568f65563b121b8334eff7b5eceffaca90', off_hash)
+check('coach off: /api/health capabilities bytes == 2.32.0 release pin',
+      off_hash == '9090246cdbae3511357f29e019aff49a7ad0c3c42251d7e39fa3a4344e568d16', off_hash)
 
 # ── r42c：TRAINING_ADVICE_ACK_ENABLED 默认关＝零行为变化（建议采纳/忽略/撤销切片） ──
 os.environ.pop('TRAINING_ADVICE_ACK_ENABLED', None)

@@ -2,7 +2,9 @@
 
 PoseRun 是一个自托管的跑步姿态（跑姿）视频分析系统：上传跑步视频，基于 **YOLO11n-Pose 关键点检测 + LSTM 时序平滑** 提取二维人体关键点，计算膝盖角、小腿角、跨步、对称性、身体前倾等几何指标，并生成**证据安全**的分析报告（PDF/DOCX）与关键帧标注。
 
-当前版本：**v2.31.4**（见 `release_info.py`）。
+当前版本：**v2.32.0**（见 `release_info.py`）。
+
+v2.32.0：新增 Garmin 同步台账（schema v20，默认关闭）与 Webhook 投递状态观测。
 
 v2.31.4：改进数据库备份与恢复、周报统计窗口和页面交互。训练建议可选开启采纳/忽略（schema v19）；部署后请按[能力与开关说明](docs/capability-flags.md)核对实际生效状态。
 
@@ -27,7 +29,7 @@ v2.31.4：改进数据库备份与恢复、周报统计窗口和页面交互。�
 
 ```bash
 # 构建（镜像内自动下载 YOLO11n-Pose 权重，约6MB）
-docker build -t poserun:2.31.4 .
+docker build -t poserun:2.32.0 .
 
 # 运行（首次启动种子 admin/admin123，登录后立即改密）
 docker run -d --name poserun \
@@ -37,7 +39,7 @@ docker run -d --name poserun \
   -v poserun-reports:/app/reports \
   -e ADMIN_PASSWORD='换一个强密码' \
   -e AUTH_SECRET="$(python3 -c 'import secrets;print(secrets.token_hex(32))')" \
-  poserun:2.31.4
+  poserun:2.32.0
 ```
 
 浏览器访问 `http://localhost:8080`。摄像头实时页面需要 HTTPS：可在容器内放置

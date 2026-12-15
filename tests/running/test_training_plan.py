@@ -427,7 +427,7 @@ def test_collector_determinism(store):
 # ---------- schema v10：training_plan 表（additive、owner 隔离、软删、版本化） ----------
 
 def test_schema_v10_training_plan_table(store):
-    assert SCHEMA_VERSION == 19
+    assert SCHEMA_VERSION == 20
     with store.conn() as conn:
         assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         cols = {r[1] for r in conn.execute('PRAGMA table_info(training_plan)')}

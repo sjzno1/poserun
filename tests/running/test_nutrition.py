@@ -232,7 +232,7 @@ def test_validate_pref_normalizes_and_rejects():
 # ---------- schema v13：additive 迁移与回滚无损 ----------
 
 def test_schema_v13_nutrition_pref_table(tmp_path):
-    assert SCHEMA_VERSION == 19
+    assert SCHEMA_VERSION == 20
     store = RunningStore(tmp_path / 'running.db')
     with store.conn() as conn:
         assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION

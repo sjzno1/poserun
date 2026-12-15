@@ -158,7 +158,7 @@ def wait_job(client, person, job_id, timeout=60):
 
 def test_schema_v11_jobs_table(tmp_path):
     from running.running_store import RunningStore
-    assert SCHEMA_VERSION == 19
+    assert SCHEMA_VERSION == 20
     store = RunningStore(tmp_path / 'r.db')
     with store.conn() as conn:
         assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION

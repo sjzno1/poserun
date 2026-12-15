@@ -476,7 +476,7 @@ def health_check():
                     'fit_crc_tolerant': ('enabled' if app.config.get('FIT_CRC_TOLERANT_IMPORT_ENABLED')
                                          else 'gated-default-off'),
                     'coach_focus': 'enabled' if coach_rules_on(app) else 'gated-default-off'}
-    return jsonify({
+    payload = {
         'status': 'healthy',
         'service': 'PoseRun Analyzer',
         'version': VERSION,
@@ -492,7 +492,12 @@ def health_check():
         'subject_tracking_revision': 'primary-continuity-v12',
         'features': ['自动主体分析', '二维几何（未评分）', '历史对比', '批量视频（每段一个主体）',
                      '跑者画像', '趋势查看', '数据导出']
-    })
+    }
+    # 旗标关（含公开仓默认态）不加键＝health 输出与基线逐字节一致；旗标开才呈现计数。
+    if app.config.get('WEBHOOK_ENABLED'):
+        from running.webhook import public_stats
+        payload['webhook'] = public_stats()
+    return jsonify(payload)
 
 
 def _require_admin():

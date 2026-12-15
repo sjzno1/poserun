@@ -1,0 +1,44 @@
+<section class="rm-panel" id="garminLedger" hidden aria-labelledby="ledgerTitle">
+  <h2 id="ledgerTitle">增量同步记录</h2>
+  <p id="ledgerSchedule"></p>
+  <p id="ledgerLatest" role="status"></p>
+  <p id="ledgerHistory"></p>
+  <p id="ledgerBudget" class="rm-evidence"></p>
+</section>
+<script>
+(() => {
+  const panel = document.getElementById('garminLedger');
+  const anchor = document.getElementById('garminSyncState');
+  anchor.closest('section').after(panel);
+  const errors = {authorization:'授权失效', upstream:'上游请求失败', format:'活动格式异常',
+    connection:'连接异常', internal:'内部错误', budget:'预算用尽', sync:'同步异常'};
+  const time = value => value ? rmLocalTime(value) : '无';
+  let generation = 0;
+  async function refresh(){
+    const current = ++generation;
+    try {
+      const s = await rmAPI('/garmin');
+      if(current !== generation) return;
+      const l = s.sync_ledger, a = s.auto_sync;
+      panel.hidden = !l;
+      if(!l) return;
+      const r = l.latest;
+      rmText('ledgerSchedule', `自动同步：${a && a.enabled ? '开' : '关'} · 下次计划 ${time(a && a.next_run_at)}` +
+        (a && a.state === 'backoff' ? ` · 退避至 ${time(a.backoff_until)}` : ''));
+      rmText('ledgerLatest', r ? `${time(r.finished_at)} · ${r.trigger_kind === 'auto' ? '自动' : '手动'}${r.status === 'ok' ? '成功' : '失败'} · 拉取 ${r.received} 条，新增 ${r.imported} 条，重复 ${r.duplicate} 条，跳过 ${r.skipped} 条，失败 ${r.failed} 条` : '尚无增量运行记录');
+      rmText('ledgerHistory', `上次成功 ${time(l.last_success_at)} · 上次失败 ${time(l.last_error_at)}` +
+        (l.last_error_at ? `（${errors[l.error_category] || '同步异常'}）` : ''));
+      rmText('ledgerBudget', a ? `今日预算剩余 ${l.budget_remaining}/${a.budget_limit} 次 · 按 UTC 日 08:00 CST 归零（北京时间）` : '调用预算未启用');
+      document.getElementById('garminAutoState').hidden = true;
+    } catch (_) {
+      if(current === generation) {
+        panel.hidden = true;
+        document.getElementById('garminAutoState').hidden = false;
+      }
+    }
+  }
+  // 跟随佳明页既有状态刷新（含手动操作和定时更新）；不另启定时器、不触发同步。
+  new MutationObserver(refresh).observe(anchor, {childList:true});
+  if(anchor.textContent) refresh();
+})();
+</script>

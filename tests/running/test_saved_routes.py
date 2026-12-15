@@ -104,7 +104,7 @@ def test_schema_v6_additive_saved_routes(web):
     app, client, register = web
     token, uid = register('schemauser')
     store = app.extensions['running_store']
-    assert running_store.SCHEMA_VERSION == 19
+    assert running_store.SCHEMA_VERSION == 20
     with store.conn() as conn:
         version = conn.execute('PRAGMA user_version').fetchone()[0]
         cols = {r[1] for r in conn.execute('PRAGMA table_info(saved_routes)')}
@@ -144,7 +144,7 @@ def test_migration_contains_no_drop():
     src = inspect.getsource(running_store)
     assert re.search(r'DROP\s+(TABLE|INDEX|VIEW|TRIGGER)', src, re.I) is None
     assert 'CREATE TABLE IF NOT EXISTS saved_routes' in running_store.BASE_SCHEMA
-    assert running_store.SCHEMA_VERSION == 19
+    assert running_store.SCHEMA_VERSION == 20
 
 
 # ---------- 收藏合同 ----------

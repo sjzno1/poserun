@@ -1,7 +1,7 @@
 """Single application capability/version source, not a science validation claim."""
-VERSION = '2.31.4'
-# 本发行内容源提交（2.31.4 含 r58 界面专业化第一轮：时间戳本地化/单位与配速/趋势表/导入控件/nightlab 对比，历史教训：此字段绝不允许 HEAD/占位符）。
-SOURCE_COMMIT = 'b6ed320'
+VERSION = '2.32.0'
+# 内容源：webhook 投递可观测性＋佳明同步运行台账＋r65 测试门。
+SOURCE_COMMIT = 'dc3e301'
 CAPABILITIES = {
     # 本表＝发行声明（设计口径：默认值与门控设计），不是现网运行态。旗标在部署环境里
     # 打开后，这里的 'gated-default-off' 不会自动改口——历史上判现网只能 docker inspect
@@ -150,5 +150,9 @@ CAPABILITIES = {
     # schema v18→v19 additive 新表 advice_ack（升级无条件、与旗标解耦，不回填老行）。
     # coach 运行时呈现（268b071）复用既有静态键 coach_focus，动态呈现于 /api/health，无新键。
     'advice_ack': 'gated-default-off',
+    # 复用 WEBHOOK_ENABLED，关态无投递统计，无新开关。
+    'webhook_observability': 'additive-no-new-flag',
+    # v20 无条件建表；台账读写由 running/garmin_routes.py 的私有开关控制，默认关，不公开运行态。
+    'garmin_sync_ledger': 'additive-v20',
 }
 NOTICE = '仅描述二维几何，不输出总分、等级、触地结论或训练诊断。覆盖率不是准确率。'

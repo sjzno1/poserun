@@ -527,7 +527,8 @@ def test_schema_neutral_v8_no_new_tables(env):
                 'gear', 'gear_activity', 'gear_default', 'journal', 'journal_revisions',
                 'laps', 'activity_tracks', 'saved_routes', 'activity_metrics',
                 'zone_thresholds', 'training_plan', 'garmin_import_jobs', 'video_asset',
-                'nutrition_pref', 'health_shards', 'advice_ack'}
+                'nutrition_pref', 'health_shards', 'advice_ack',
+                'garmin_sync_runs'}   # garmin_sync_runs：r64 台账片 schema v20 additive
     assert tables == expected, f'表集合变化: {tables ^ expected}'
 
 

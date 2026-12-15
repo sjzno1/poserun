@@ -86,7 +86,7 @@ def raw_get(path):
     return status, body
 
 
-PIN = '605f8137295a8b349611708b73785d568f65563b121b8334eff7b5eceffaca90'
+PIN = '9090246cdbae3511357f29e019aff49a7ad0c3c42251d7e39fa3a4344e568d16'
 
 off_body = health().decode('utf-8')
 off = json.loads(off_body)
@@ -99,7 +99,7 @@ back_body = health().decode('utf-8')
 back = json.loads(back_body)
 
 # r48 反脆弱门：把扫描根换成一个只装垃圾的目录（AppleDouble 非 UTF-8 ＋ 普通名非 UTF-8），
-# 只读健康面必须仍 200、43 项能力齐、旗标全落 unknown，capabilities 对象字节仍等于发版钉值。
+# 只读健康面必须仍 200、45 项能力齐、旗标全落 unknown，capabilities 对象字节仍等于发版钉值。
 # 这正是 r47 票 A 在镜像里撞开的洞（基底遗留 284 个 `._*` → /api/health 500）。
 junk = tempfile.mkdtemp(prefix='r48junk-')
 with open(os.path.join(junk, '._x.py'), 'wb') as junk_file:
@@ -152,15 +152,15 @@ out = {
     'junk_leak_free': 'R48_JUNK_ENABLED' not in json.dumps(junk_flags, ensure_ascii=False),
 }
 out['ok'] = bool(
-    out['caps_sha_stable'] and out['flags_present'] and out['caps_key_count'] == 43
-    and out['flag_cap_count'] == 43 and out['version_stable']
+    out['caps_sha_stable'] and out['flags_present'] and out['caps_key_count'] == 45
+    and out['flag_cap_count'] == 45 and out['version_stable']
     and out['off_effective'] == 'off' and out['on_effective'] == 'on'
     and out['on_declared_unchanged'] and out['on_share_card'] == 'gated-default-off'
     and out['on_distorted'] == ['share_card'] and out['back_effective'] == 'off'
     and out['leak_free']
-    # 垃圾树里读不出任何开关：43 项能力齐、22 个门控项全落 unknown、端点仍 200。
+    # 垃圾树里读不出任何开关：45 项能力齐、22 个门控项全落 unknown、端点仍 200。
     and out['junk_status'] == 200 and out['junk_caps_sha_stable']
-    and out['junk_cap_count'] == 43 and out['junk_declared_gated'] == 22
+    and out['junk_cap_count'] == 45 and out['junk_declared_gated'] == 22
     and out['junk_unresolved_gated'] == 22 and out['junk_switch_count'] == 0
     and out['junk_leak_free'])
 print(json.dumps(out, ensure_ascii=False))

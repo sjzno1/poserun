@@ -36,7 +36,7 @@ def test_source_commit_and_static_declaration():
     assert release_info.SOURCE_COMMIT not in ('HEAD', '', 'unknown')
     assert release_info.CAPABILITIES['fit_crc_tolerant'] == 'gated-default-off'
     assert release_info.CAPABILITIES['advice_ack'] == 'gated-default-off'
-    assert len(release_info.CAPABILITIES) == 43  # 基线 42＋本票 1，键集漂移＝越界
+    assert len(release_info.CAPABILITIES) == 45  # 基线 43＋本票 2，键集漂移＝越界
 
 
 def test_health_capability_states_via_isolated_server():
@@ -57,8 +57,8 @@ def test_health_capability_states_via_isolated_server():
     assert d['caps_off'] == 'gated-default-off', d['caps_off']
     assert d['caps_on'] == 'enabled', d['caps_on']
     assert d['caps_back'] == 'gated-default-off', d['caps_back']
-    # 仅 42 个键中的这一个随旗标动；其余逐键不变
+    # 仅 45 个键中的这一个随旗标动；其余逐键不变
     assert d['other_caps_equal'] is True
-    assert d['n_caps_off'] == 43 and d['n_caps_on'] == 43
+    assert d['n_caps_off'] == 45 and d['n_caps_on'] == 45
     # 动态呈现不回写静态源
     assert d['static_after'] == 'gated-default-off', d['static_after']

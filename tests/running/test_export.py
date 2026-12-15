@@ -309,6 +309,7 @@ def test_no_schema_change(web):
                           'gear', 'gear_activity', 'gear_default', 'journal', 'journal_revisions',
                           'laps', 'activity_tracks', 'saved_routes', 'activity_metrics', 'zone_thresholds',
                               'training_plan', 'garmin_import_jobs', 'video_asset', 'nutrition_pref',
-                              'health_shards', 'advice_ack'}   # advice_ack：r42c schema v19 additive（同 health_shards 先例同步集合）
+                              'health_shards', 'advice_ack',   # advice_ack：r42c schema v19 additive（同 health_shards 先例同步集合）
+                              'garmin_sync_runs'}   # garmin_sync_runs：r64 台账片 schema v20 additive
     finally:
         db.close()

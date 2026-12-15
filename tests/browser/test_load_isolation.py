@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 from werkzeug.serving import make_server
 
+from _restore_gate import wait_restore
 from running.preview import create_app
 
 PASSWORD = 'Synthetic-local-only'
@@ -223,7 +224,8 @@ def test_load_isolation_browser(tmp_path):
             with page.expect_navigation(wait_until='load'):
                 page.locator('#navLogoutBtn').evaluate('(e)=>e.click()')
             page.goto(base + '/training-load')
-            login('load_b')
+            # 登录成功触发 location.reload()；等 ldRender 显示空态或挂载图表。
+            wait_restore(page, lambda: login('load_b'), ('#loadEmpty', '#loadChart'))
             expect(page.locator('#loadEmpty')).to_be_visible(timeout=15000)
             assert page.locator('#loadChart path.ld-line').count() == 0
             expect(page.locator('#loadInterpretation')).to_have_text('暂无活动记录，无法评估训练负荷。')

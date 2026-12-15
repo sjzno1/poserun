@@ -21,7 +21,7 @@ def store(tmp_path):
 
 
 def test_schema_v9_additive_auto_sync_columns(store):
-    assert SCHEMA_VERSION == 19
+    assert SCHEMA_VERSION == 20
     with store.conn() as conn:
         assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         cols = {r[1] for r in conn.execute('PRAGMA table_info(sync_state)')}
