@@ -339,7 +339,12 @@ def test_autosync_both_flags_supplementary_enrich(env, synthetic_fit):
     with store.conn() as conn:
         conn.execute('INSERT INTO sync_state (user_id, auto_enabled, interval_hours, next_run_at) '
                      'VALUES (1, 1, 6, ?)', (now.isoformat(),))
-    AutoSyncScheduler(app, store, None, vault).run_tick()
+    from unittest.mock import patch
+    from running import webhook
+    with patch.object(webhook, 'deliver', wraps=webhook.deliver) as deliver:
+        AutoSyncScheduler(app, store, None, vault).run_tick()
+    deliver.assert_called_once()
+    assert deliver.call_args.args[0] is app
     assert instances[-1].downloads == ['77']  # _normalize 转 str
     acts = c.get('/api/running/activities').json['activities']
     assert len(acts) == 1
@@ -350,6 +355,39 @@ def test_autosync_both_flags_supplementary_enrich(env, synthetic_fit):
     with store.conn() as conn:
         st = conn.execute('SELECT status FROM sync_state WHERE user_id=1').fetchone()
     assert st['status'] == 'ok'
+
+
+def test_api_fit_mouth_forwards_app(env, synthetic_fit, monkeypatch):
+    """r69b：同步线程补导 FIT 这一口必须把真 app 递到 store.add。
+
+    摘要行与 FIT 行的去重键若不一致，这里会造出新行；不传 app 就会落进
+    webhook.skip_missing_app（可见但投不出去）。故按接线钉死：传的是那个 app 对象。
+    """
+    c, uid, app = env
+    store = app.extensions['running_store']
+    seen = []
+    real_add = store.add
+
+    def spy(user, activity, laps=None, **kw):
+        seen.append(kw.get('app'))
+        return real_add(user, activity, laps, **kw)
+
+    monkeypatch.setattr(store, 'add', spy)
+    from running.garmin_api_fit import import_api_fit
+    from running import webhook
+    # skipped 只在「开态」有意义：2.32.2 起关态（旗标关/端点缺/密钥不足）不再计数——
+    # 否则 /api/health 的 skipped 会把「管理员配置成关闭」与「入库没把 app 传下来」混成
+    # 一桶，而后者才是本测试要盯的缺陷形态。显式造开态真值，monkeypatch 自动复原不外泄。
+    monkeypatch.setattr(webhook, '_CONFIGURED', True)
+    base = webhook.stats()['skipped']
+    status, _reason = import_api_fit(uid[0], synthetic_fit(sub_sport=2), store, {}, 901, app=app)
+    assert status == 'imported' and seen == [app]
+    assert webhook.stats()['skipped'] == base  # 带 app 不走跳过分支
+    # 开态下不传 app 必须让 skipped+1（可见、不静默）；换起始时间避开去重键
+    status, _reason = import_api_fit(uid[0], synthetic_fit(sub_sport=2, start=1163980800),
+                                     store, {}, 902)
+    assert status == 'imported' and seen == [app, None]
+    assert webhook.stats()['skipped'] == base + 1
 
 
 def test_autosync_api_fit_flag_off_zero_behavior(env, synthetic_fit):

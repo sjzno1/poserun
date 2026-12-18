@@ -26,7 +26,7 @@ from measurement_report import build_payload
 
 
 HEADERS = ('环节', '分项', '评判结果', '改进建议')
-SCRATCH = Path.home() / '.poserun-scratch'
+SCRATCH = Path.home() / '.hermes/cache/scratch'
 
 
 def compact(text):

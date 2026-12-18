@@ -116,7 +116,7 @@ print(json.dumps({'analysis_requests': len(results), 'persisted_records': len(re
 def main():
     output = ROOT/'calibration/results-production-stage4'
     output.mkdir(exist_ok=True)
-    scratch = Path.home()/'.poserun-scratch'
+    scratch = Path.home()/'.hermes/cache/scratch'
     with tempfile.TemporaryDirectory(prefix='poserun-source-sandbox-', dir=scratch) as directory:
         sandbox = Path(directory)
         for source in ROOT.glob('*.py'):

@@ -61,7 +61,7 @@ class ProductionSafetyTests(unittest.TestCase):
         self.assertEqual(ReportGenerator()._build_training_plan(m)['weekly_plan'], [])
 
     def test_history_roundtrip_preserves_unknown_and_evidence(self):
-        with TemporaryDirectory(dir=Path.home()/'.poserun-scratch') as folder:
+        with TemporaryDirectory(dir=Path.home()/'.hermes/cache/scratch') as folder:
             store = HistoryStore(str(Path(folder)/'data/history.db'))
             m = dict(safe_metrics([frame()]), avg_knee=170, cadence=None)
             rec = store.add_record(None, score=100, grade='优秀', metrics=m,
@@ -96,7 +96,7 @@ class ProductionSafetyTests(unittest.TestCase):
     def test_production_report_entry_pdf_and_docx(self):
         from docx import Document
         import fitz
-        with TemporaryDirectory(dir=Path.home()/'.poserun-scratch') as folder:
+        with TemporaryDirectory(dir=Path.home()/'.hermes/cache/scratch') as folder:
             for fmt in ('pdf', 'docx'):
                 path = Path(folder)/('report.'+fmt)
                 r = ReportGenerator()

@@ -403,9 +403,14 @@ def test_api_flag_off_404_and_zero_change(tmp_path):
 def test_api_job_owner_isolation(gz_app):
     app, client, store, people = gz_app
     raw = nested_garmin_zip({'a.fit': fit_activity_bytes()})
-    r = post_zip(client, people[0], raw)
-    job_id = r.get_json()['job_id']
-    wait_job(client, people[0], job_id)
+    from unittest.mock import patch
+    from running import webhook
+    with patch.object(webhook, 'deliver', wraps=webhook.deliver) as deliver:
+        r = post_zip(client, people[0], raw)
+        job_id = r.get_json()['job_id']
+        wait_job(client, people[0], job_id)
+    deliver.assert_called_once()
+    assert deliver.call_args.args[0] is app
     # 他人读 A 的 job → 404（owner 隔离，不泄露存在性）
     assert get_job(client, people[1], job_id).status_code == 404
     # ?owner= 伪造无效：路由不读客户端 owner

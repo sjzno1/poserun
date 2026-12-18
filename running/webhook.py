@@ -62,7 +62,7 @@ _slots = threading.BoundedSemaphore(MAX_CONCURRENT)
 # 与日志隐私契约同源：只记计数与异常类型，绝不落 URL/host/path（内网拓扑隐私）。
 _lock = threading.Lock()
 STATS = {'dispatched': 0, 'ok': 0, 'fail': 0, 'dropped': 0, 'rejected': 0,
-         'last_fail': '', 'last_fail_at': 0.0}
+         'skipped': 0, 'last_fail': '', 'last_fail_at': 0.0}
 
 
 def stats():
@@ -74,7 +74,7 @@ def stats():
 def public_stats():
     """匿名 health 仅投影计数和有限类别；不透传时间、任意异常类名或未来字段。"""
     snapshot = stats()
-    result = {key: snapshot[key] for key in ('dispatched', 'ok', 'fail', 'dropped', 'rejected')}
+    result = {key: snapshot[key] for key in ('dispatched', 'ok', 'fail', 'dropped', 'rejected', 'skipped')}
     reason = snapshot['last_fail']
     if reason in ('', 'policy'):
         category = reason
@@ -249,6 +249,35 @@ def _post_once(cfg, body, signature):
                 pass
 
 
+# 本进程是否真的启用了 webhook：由 register_running 用 _resolve_config(app) 落一次真值。
+# 不用 env 二次嗅探——env→config 的映射发生在 app 侧，再读一遍就是第二套真值表。
+_CONFIGURED = False
+
+
+def note_app(app):
+    """记录「这个 app 会不会真投递」，供拿不到 app 上下文的收口点判定。
+
+    判据直接复用 _resolve_config：它已经把「旗标关 / 端点缺 / 密钥缺 / 密钥过短」
+    全部收敛成 None，即「永不派发」。所以本函数不会与真派发口径分叉。
+    """
+    global _CONFIGURED
+    _CONFIGURED = _resolve_config(app) is not None
+
+
+def skip_missing_app():
+    """入库时拿不到 app 对象的跳过收口（唯一记录点）。
+
+    关态（_CONFIGURED False）：投递本就不该发生——不记 WARNING、不计 skipped。
+    否则 /api/health 的 skipped 会把「管理员配置成关闭」与「有条入库路径没把 app
+    传下来」混进同一个桶，而后者正是 2.32.1 修掉的缺陷形态，混桶等于自毁告警。
+    开态：仍记 WARNING＋skipped 计数——说明存在没接 app 的入库入口点。
+    """
+    if not _CONFIGURED:
+        return
+    _bump('skipped')
+    log.warning('webhook skipped: missing app context')
+
+
 def deliver(app, row, owner_id):
     """活动完成事件外推（事务提交后调用）。业务路径零网络 I/O。
 
@@ -280,17 +309,22 @@ def deliver(app, row, owner_id):
             log.warning('webhook 投递槽位饱和，丢弃事件（不阻塞业务）')
             return False, 'dropped:saturated'
 
-        _bump('dispatched')
-
         def _worker():
             try:
                 _post_once(cfg, body, signature)
             finally:
                 _slots.release()
 
-        threading.Thread(target=_worker, name='running-webhook', daemon=True).start()
+        try:
+            threading.Thread(target=_worker, name='running-webhook', daemon=True).start()
+        except Exception:
+            _slots.release()
+            raise
+        _bump('dispatched')
         return True, 'dispatched'
-    except Exception:  # noqa: BLE001 — 外推失败不得影响活动入库
+    except Exception as exc:  # 外推失败不得影响活动入库
+        _bump('fail', type(exc).__name__)
+        log.warning('webhook dispatch: %s', type(exc).__name__)
         return False, 'error'
 
 

@@ -87,7 +87,7 @@ def unwrap_garmin_fit(raw):
     return fit_bytes
 
 
-def import_api_fit(uid, raw, store, flags, garmin_activity_id, enrich=False):
+def import_api_fit(uid, raw, store, flags, garmin_activity_id, enrich=False, app=None):
     """下载字节 → 既有管线：解包 → 预检 → parse_upload → store.add 去重 →
     best-effort 轨迹/指标。返回 (status, reason)：imported/duplicate/enriched/skipped/failed＋脱敏原因。
     flags: {'track','facets','zones'} 持久化开关（沿用 TRACK_MAP/FACET_CHARTS/ZONES 旗标）。
@@ -111,7 +111,7 @@ def import_api_fit(uid, raw, store, flags, garmin_activity_id, enrich=False):
     activity['source'] = 'garmin_api'
     activity['garmin_activity_id'] = str(garmin_activity_id)
     try:
-        row, created = store.add(uid, activity, laps)
+        row, created = store.add(uid, activity, laps, app=app)
     except ValueError as exc:
         return ('failed', str(exc))
     track_points = None

@@ -14,7 +14,7 @@ def main():
     out.mkdir(exist_ok=True)
     checks = {}
     # Avoid project profile.py shadowing stdlib profile while importing torch.
-    scratch = Path.home()/'.poserun-scratch'
+    scratch = Path.home()/'.hermes/cache/scratch'
     for name, folder, pattern in [('base', 'calibration', 'test_candidate.py'),
                                   ('extended', 'calibration/tests', 'test_*.py')]:
         result = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s',

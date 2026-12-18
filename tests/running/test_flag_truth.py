@@ -291,7 +291,7 @@ def test_prod_shaped_environment_reports_the_twelve_distortions():
 
     证据文件缺失（例如在别的机器上跑）时跳过，不伪造结论。
     """
-    source = 'tests/fixtures/example-instance/create-body.json'
+    source = '/opt/data/ops/poserun-2310-cutover/create-body.json'
     if not os.path.exists(source):
         pytest.skip('现网 env 证据不在本机: %s' % source)
     env = dict(e.split('=', 1) for e in json.load(open(source)).get('Env', []) if '=' in e)

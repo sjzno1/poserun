@@ -221,7 +221,7 @@ def _fit_tolerant_accept(raw):
     return None
 
 
-def import_one(uid, name, raw, store, flags):
+def import_one(uid, name, raw, store, flags, app=None):
     """单 FIT 全量导入（复用既有管线）：parse_upload → store.add 去重 →
     新活动 best-effort 持久化 GPS 轨迹/指标序列（失败不影响摘要）。
     返回 (status, reason)：imported/duplicate/skipped/failed＋脱敏原因（不回显原始字节）。
@@ -249,7 +249,7 @@ def import_one(uid, name, raw, store, flags):
         activity = dict(activity)
         activity['notes'] = CRC_TOLERANT_NOTE
     try:
-        row, created = store.add(uid, activity, laps)
+        row, created = store.add(uid, activity, laps, app=app)
     except ValueError as exc:
         return ('failed', str(exc))
     if created and (flags.get('track') or flags.get('facets') or flags.get('zones')):
@@ -271,7 +271,7 @@ def import_one(uid, name, raw, store, flags):
     return ('imported', None) if created else ('duplicate', None)
 
 
-def run_import_job(store, uid, job_id, raw, flags, max_bytes=DEFAULT_GARMIN_ZIP_MAX_BYTES):
+def run_import_job(store, uid, job_id, raw, flags, max_bytes=DEFAULT_GARMIN_ZIP_MAX_BYTES, app=None):
     """后台线程体：pending→running→done/failed。逐 FIT 全量入库、周期性更新 job 计数；
     任何异常写 job.error（脱敏 from None），不崩溃进程。"""
     try:
@@ -290,7 +290,7 @@ def run_import_job(store, uid, job_id, raw, flags, max_bytes=DEFAULT_GARMIN_ZIP_
             counts['skipped'] += 1
             note_failed(name, reason)
         for i, (name, fit_bytes) in enumerate(fits):
-            status, reason = import_one(uid, name, fit_bytes, store, flags)
+            status, reason = import_one(uid, name, fit_bytes, store, flags, app=app)
             counts[status] += 1
             if status == 'failed':
                 note_failed(name, reason)
@@ -313,9 +313,13 @@ def run_import_job(store, uid, job_id, raw, flags, max_bytes=DEFAULT_GARMIN_ZIP_
 
 def start_import_job(store, uid, raw, flags, max_bytes=DEFAULT_GARMIN_ZIP_MAX_BYTES):
     """建 job（pending）并启动后台线程；返回 job_id。job_id 服务端随机（uuid4 hex）。"""
+    # 在线程边界前解引用；LocalProxy 不能跨线程传递。
+    from flask import current_app, has_app_context
+    app = current_app._get_current_object() if has_app_context() else None
     job_id = store.create_garmin_job(uid)
     t = threading.Thread(target=run_import_job,
                          args=(store, uid, job_id, raw, flags, max_bytes),
+                         kwargs={'app': app},
                          name='garmin-zip-import-%s' % job_id[:8], daemon=True)
     t.start()
     return job_id

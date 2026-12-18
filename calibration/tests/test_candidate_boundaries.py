@@ -58,7 +58,7 @@ print(json.dumps(a))
         outputs = []
         for order in ('first', 'last'):
             result = subprocess.run([sys.executable, '-B', '-c', script, str(ROOT), order],
-                                    cwd=str(Path.home()/'.poserun-scratch'), capture_output=True, text=True)
+                                    cwd=str(Path.home()/'.hermes/cache/scratch'), capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             outputs.append(json.loads(result.stdout.strip().splitlines()[-1]))
         self.assertEqual(outputs[0], outputs[1])

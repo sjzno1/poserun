@@ -29,12 +29,15 @@
 <p role="status" aria-live="polite" id="zoneStatus"></p>
 <section class="rm-panel" id="thresholdPanel">
 <h2>区间阈值（本人定义）</h2>
-<p class="rm-evidence">阈值按生效时间版本化保存（append-only），历史活动用当时生效的阈值；不覆盖旧版本。心率单位 bpm，配速单位 秒/公里（如 330 表示 5:30/km）。</p>
+<p class="rm-evidence">阈值按生效时间版本化保存（append-only），历史活动用当时生效的阈值；不覆盖旧版本。心率单位 bpm；配速单位 分/公里（如 5.5 即 5′30″/km，数值越小越快，与逐点配速同源）。区间数 = 边界数 + 1，边界至少 2 个、至多 12 个，须严格升序。</p>
 <div class="zn-block"><h3>心率阈值版本</h3><ul class="zn-versions" id="hrVersions"></ul></div>
 <div class="zn-block"><h3>配速阈值版本</h3><ul class="zn-versions" id="paceVersions"></ul></div>
+<div class="zn-block" id="guideBlock"><h3>本人近期分布（参考，不代你决定）</h3>
+<ul class="zn-versions" id="guideList"></ul>
+<p class="rm-evidence" id="guideEvidence"></p></div>
 <form class="zn-form" id="thresholdForm">
-<label>指标<select id="thrKind"><option value="hr">心率 (bpm)</option><option value="pace">配速 (秒/km)</option></select></label>
-<label>边界（逗号分隔，升序）<input id="thrBoundaries" type="text" inputmode="decimal" placeholder="如 120,140,160" required></label>
+<label>指标<select id="thrKind"><option value="hr">心率 (bpm)</option><option value="pace">配速 (分/km)</option></select></label>
+<label>边界（逗号分隔，升序）<input id="thrBoundaries" type="text" inputmode="decimal" placeholder="心率如 120,140,160；配速如 5.5,6.5,7.5" required></label>
 <label>生效日期<input id="thrEffective" type="date" required></label>
 <button type="submit">保存阈值版本</button>
 </form>
@@ -125,11 +128,31 @@ async function loadTrend(){
   var built=znRenderTrend(wrap,data,defFor(kind));
   if(!built.anyData){var p=document.createElement('p');p.className='zn-empty';p.textContent='暂无可连线的区间趋势（需同设备≥2 条有效区间活动）。';wrap.appendChild(p);}
 }
+/* 本人近期分布（描述性统计，仅作参考）。取本人活动列表现算，失败不阻断录入。 */
+async function loadGuide(){
+  var token=authToken;
+  var ul=$('guideList'),ev=$('guideEvidence');
+  try{
+    var resp=await apiFetch('/api/running/activities?limit=200');
+    if(token!==authToken)return;
+    if(!resp.ok)throw new Error('http '+resp.status);
+    var data=await resp.json();
+    var sum=znGuideSummary(data.activities);
+    ul.textContent='';
+    znGuideLines(sum).forEach(function(t){var li=document.createElement('li');li.textContent=t;ul.appendChild(li);});
+    ev.textContent='以上是本人活动的描述性统计，只帮你判断该填哪些数；阈值仍由你定义，系统不代填、不评分。';
+  }catch(err){
+    if(token!==authToken)return;
+    ul.textContent='';
+    ev.textContent='参考分布暂不可用（不影响手动填写阈值）。';
+  }
+}
 async function loadAll(){
   var id=new URLSearchParams(location.search).get('id');
   $('zoneStatus').textContent='正在加载区间…';
   try{
     await loadThresholds();
+    await loadGuide();
     if(id){await loadActivity(id);}else{$('zoneStatus').textContent='';}
     await loadTrend();
   }catch(err){$('zoneStatus').textContent='加载失败：'+err.message;}

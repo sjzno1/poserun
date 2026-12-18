@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "poseRun Running Management API",
-    "version": "2.32.0",
+    "version": "2.33.0",
     "description": "Running management system. Session security is a documentation placeholder. This spec is generated from the live Flask application route table (app.url_map.iter_rules); it documents paths, methods, and parameters only — no response schemas or example data are provided."
   },
   "paths": {

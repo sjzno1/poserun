@@ -1,7 +1,11 @@
 """Single application capability/version source, not a science validation claim."""
-VERSION = '2.32.0'
-# 内容源：webhook 投递可观测性＋佳明同步运行台账＋r65 测试门。
-SOURCE_COMMIT = 'dc3e301'
+VERSION = '2.33.0'
+# 内容源：r73 训练阈值录入引导——/activity-zones 增「本人近期分布」描述性统计块（生产
+# zone_thresholds 实测 0 行，区间分析与教练规则整体空转，根因是用户没有填数依据）；同时修掉
+# 配速单位口径缺陷：逐点配速/阈值边界为 min/km，而 znFmtValue 与 fcTickLabel 少乘 60（生产
+# 真实数据实证：活动 95 的 7.5~156 min/km 线上显示成 0′08″~2′37″/km）。
+# 能力面与 2.32.3 逐条一致，零新增旗标、零 schema 变更（引导块复用既有活动列表端点）。
+SOURCE_COMMIT = '2753b9b'
 CAPABILITIES = {
     # 本表＝发行声明（设计口径：默认值与门控设计），不是现网运行态。旗标在部署环境里
     # 打开后，这里的 'gated-default-off' 不会自动改口——历史上判现网只能 docker inspect

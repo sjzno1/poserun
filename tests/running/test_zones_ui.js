@@ -108,9 +108,13 @@ test('znPaceLabel：秒/公里→m:ss /km；缺测/非正→—；60 秒进位',
     assert.equal(m.znPaceLabel(NaN), '—');
 });
 
-test('znFmtValue：pace/int/num 口径；缺测—', () => {
+test('znFmtValue：pace 入参单位＝min/km（r73 定口径）；int/num 口径；缺测—', () => {
     const m = loadPure();
-    assert.equal(m.znFmtValue(330, 'pace'), '5′30″/km');
+    // 后端逐点配速与阈值边界同为 min/km（track_map._derive_pace / zone_analysis 契约），
+    // 故 6 应显示 6′00″/km；此前当秒/公里渲染会得 0′06″/km（r73 修掉的缺陷）。
+    assert.equal(m.znFmtValue(6, 'pace'), '6′00″/km');
+    assert.equal(m.znFmtValue(5.5, 'pace'), '5′30″/km');
+    assert.equal(m.znFmtValue(4.25, 'pace'), '4′15″/km');
     assert.equal(m.znFmtValue(145.4, 'int'), '145');
     assert.equal(m.znFmtValue(12.34, 'num'), '12.3');
     assert.equal(m.znFmtValue(null, 'int'), '—');
@@ -164,8 +168,9 @@ test('znThresholdLabel：版本/生效日期/边界列表（按口径格式化�
     assert.match(label, /v2/);
     assert.match(label, /2026-11-01/);
     assert.match(label, /120 \/ 140 \/ 160/);
-    const pl = m.znThresholdLabel({ version: 1, effective_from: '2026-10-01', boundaries: [330, 360] }, pace);
+    const pl = m.znThresholdLabel({ version: 1, effective_from: '2026-10-01', boundaries: [5.5, 6.0] }, pace);
     assert.match(pl, /5′30″\/km/);
+    assert.match(pl, /6′00″\/km/);
     assert.equal(m.znThresholdLabel(null, hr), '—');
 });
 
@@ -225,4 +230,124 @@ test('设备断段：换设备/来源各自成段，序列独立不跨段（不�
     assert.equal(b.hasData, true);
     assert.equal(a.min, 800);
     assert.equal(b.min, 600);
+});
+
+// ---------- r73 · 本人近期分布（录入引导）----------
+
+test('znPercentiles：线性插值分位——已知输入对已知输出（手工核算）', () => {
+    const m = loadPure();
+    const p = m.znPercentiles([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert.equal(p.n, 10);
+    assert.equal(p.min, 1);
+    assert.equal(p.max, 10);
+    assert.equal(p.p10, 1.9);    // idx=(10-1)*0.10=0.9 → 1+0.9
+    assert.equal(p.p25, 3.25);   // idx=2.25 → 3+0.25
+    assert.equal(p.p50, 5.5);    // idx=4.5 → 5+0.5
+    assert.equal(p.p75, 7.75);
+    assert.equal(p.p90, 9.1);
+    // 乱序输入与升序输入同果（内部排序，不依赖调用方）
+    assert.equal(m.znPercentiles([10, 1, 7, 3, 5, 2, 9, 4, 8, 6]).p50, 5.5);
+    // 单元素：所有分位＝该值，不外插
+    const one = m.znPercentiles([150]);
+    assert.equal(one.n, 1);
+    assert.equal([one.p10, one.p50, one.p90].join(','), '150,150,150');
+});
+
+test('znPercentiles：缺测/非法值剔除，不补零不插值；空输入只给 n=0', () => {
+    const m = loadPure();
+    const dirty = m.znPercentiles([null, undefined, NaN, Infinity, -3, 0, true, false, '', 'x', 150, '160']);
+    assert.equal(dirty.n, 2, '仅 150 与字符串 "160" 有效');
+    assert.equal(dirty.min, 150);
+    assert.equal(dirty.max, 160);
+    assert.equal(m.znPercentiles([]).n, 0);
+    assert.equal(m.znPercentiles(null).n, 0);
+    assert.equal(m.znPercentiles([]).p50, undefined, '空样本不得编造分位');
+});
+
+const act = (daysAgo, hr, distM, durS) => ({
+    start_time: new Date(BASE_MS - daysAgo * 86400000).toISOString(),
+    avg_hr: hr, distance_m: distM, duration_s: durS
+});
+const BASE_MS = Date.parse('2026-12-17T12:00:00+08:00');
+
+test('znGuideSummary：窗口过滤＋单位口径（pace 必须是 min/km）＋剔除分别计数', () => {
+    const m = loadPure();
+    const acts = [
+        act(1, 150, 10000, 3000),   // pace 5.000 min/km（3000*1000/(10000*60)）
+        act(2, 155, 10000, 3300),   // 5.500
+        act(3, 160, 10000, 3600),   // 6.000
+        act(4, 145, 10000, 2700),   // 4.500
+        act(5, 165, 10000, 3900),   // 6.500
+        act(200, 170, 10000, 3000), // 窗口外（>90 天）
+        { start_time: '不是时间', avg_hr: 150, distance_m: 5000, duration_s: 1500 },
+        act(6, null, 0, 0)          // 心率缺测＋距离时长非法
+    ];
+    const g = m.znGuideSummary(acts, { now: BASE_MS });
+    assert.equal(g.window_days, 90);
+    assert.equal(g.hr.n, 5, '窗口内 5 条有效心率，第 6 条应为 5.5（min/km 换算后）');
+    assert.equal(g.hr.p50, 155);
+    // pace 单位钉死：若误用秒/公里，中位会是 5.5 之外的量级
+    assert.equal(g.pace.n, 5);
+    assert.equal(g.pace.min, 4.5);
+    assert.equal(g.pace.p50, 5.5);
+    assert.equal(g.pace.max, 6.5);
+    assert.equal(g.skipped.out_of_window, 1);
+    assert.equal(g.skipped.bad_time, 1);
+    assert.equal(g.skipped.no_hr, 1);
+    assert.equal(g.skipped.no_pace, 1);
+    assert.equal(g.hr.enough, true);
+});
+
+test('znGuideSummary：样本不足门槛（4 条不算分位文案，5 条才算）', () => {
+    const m = loadPure();
+    const four = [1, 2, 3, 4].map(d => act(d, 150, 10000, 3000));
+    const g4 = m.znGuideSummary(four, { now: BASE_MS });
+    assert.equal(g4.hr.n, 4);
+    assert.equal(g4.hr.enough, false);
+    assert.equal(m.znGuideLines(g4)[0].includes('少于 5 条'), true, '小样本必须明说不足');
+    const five = [1, 2, 3, 4, 5].map(d => act(d, 150 + d, 10000, 3000));
+    assert.equal(m.znGuideSummary(five, { now: BASE_MS }).hr.enough, true);
+});
+
+test('znGuideLines：文案含样本数与分位；配速走 m:ss；不出现"建议/应设为"字样', () => {
+    const m = loadPure();
+    const acts = [1, 2, 3, 4, 5, 6].map(d => act(d, 140 + d * 5, 10000, 3000 + d * 100));
+    const lines = m.znGuideLines(m.znGuideSummary(acts, { now: BASE_MS }));
+    assert.equal(lines.length, 3);
+    // 手工核算（hr=145,150,155,160,165,170，n=6，线性插值 idx=(n-1)*p/100）：
+    //   p50 idx=2.5 → 155+0.5*5=157.5 → 158
+    //   p75 idx=3.75 → 160+0.75*5=163.75 → 164
+    //   p90 idx=4.5 → 165+0.5*5=167.5 → 168
+    assert.match(lines[0], /^心率（近 90 天，6 条有效）：中位 158 · p75 164 · p90 168 bpm$/);
+    assert.match(lines[1], /^配速（近 90 天，6 条有效）：中位 /);
+    // pace=dur/600 → 5.1667..6.0，p50 idx=2.5 → 5.5+0.5*(1/6)=5.5833 min/km → ×60=335s → 5′35″/km
+    assert.match(lines[1], /中位 5′35″\/km/);
+    assert.match(lines[1], /′[0-9]{2}″\/km/);
+    assert.match(lines[2], /^剔除不计：/);
+    const joined = lines.join(' ');
+    ['建议', '应设', '推荐', '最佳'].forEach(w => assert.ok(!joined.includes(w), `文案越界：出现「${w}」`));
+    assert.equal(m.znGuideLines(null).length, 0);
+});
+
+test('r73 契约钉：分布只做描述，页面不得用分位数代填输入框', () => {
+    const m = loadPure();
+    const g = m.znGuideSummary([1, 2, 3, 4, 5].map(d => act(d, 150, 10000, 3000)), { now: BASE_MS });
+    // 后端/前端产物里不得存在任何边界候选字段
+    ['suggest', 'suggested', 'recommend', 'boundary', 'boundaries', 'default'].forEach(k => {
+        assert.equal(g[k], undefined, `summary 不得含 ${k}`);
+        assert.equal(g.hr[k], undefined, `hr 不得含 ${k}`);
+        assert.equal(g.pace[k], undefined, `pace 不得含 ${k}`);
+    });
+    // 页面对 #thrBoundaries 的赋值只允许清空（保存成功后），不得写入计算值
+    const assigns = [...html.matchAll(/\$\('thrBoundaries'\)\.value\s*=\s*([^;]+);/g)].map(x => x[1].trim());
+    assert.ok(assigns.length > 0, '页面应存在对输入框的赋值（清空逻辑）');
+    assigns.forEach(a => assert.equal(a, "''", `输入框被写入了非空值：${a}`));
+});
+
+test('r73 单位口径钉：页面文案与 defs 同为 min/km，不再出现"秒/公里"', () => {
+    assert.match(html, /分\/公里/);
+    assert.match(html, /配速 \(分\/km\)/);
+    assert.ok(!/秒\/公里|秒\/km/.test(html), '页面仍残留 秒/公里 口径提示');
+    const defs = loadPure().znZoneDefs();
+    assert.equal(defs[1].unit, 'min/km');
 });

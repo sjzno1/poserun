@@ -1,6 +1,6 @@
 """r40：CRC 不符 FIT 的显式容错重导（FIT_CRC_TOLERANT_IMPORT_ENABLED，默认关）。AGPL-3.0
 
-锁定（A 节判据 → B 节通道，判据口径见 docs/fit-import-contract.md）：
+锁定（A 节判据 → B 节通道，证据 round-40/evidence/fit-a-experiment.json）：
 - A 判据回归：仅 CRC 不符件在 check_crc=False 下结构与正常件逐字段一致；
   截断件（尾切/头切/去 trailer）在 check_crc=False 下依旧抛 EOF/header 异常——
   即「截断伪装成完整 session」的通道不存在，降级空间仅限 CRC 不符且结构完好件。

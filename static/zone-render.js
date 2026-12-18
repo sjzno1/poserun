@@ -16,7 +16,9 @@ function znZoneDefs() {
     ];
 }
 
-/* 配速 min/km（秒/公里）→ m:ss /km；缺测/非正→—（与分面图同口径）。 */
+/* 入参＝秒/公里 → m:ss /km；缺测/非正→—（与分面图同口径）。
+   注意：本函数**不吃 min/km**。仓库内逐点配速与阈值边界的口径是 min/km
+   （track_map._derive_pace、zone_analysis 契约），调用方须自行 ×60 再传入。 */
 function znPaceLabel(secPerKm) {
     if (secPerKm == null || !Number.isFinite(secPerKm) || secPerKm <= 0) return '—';
     var m = Math.floor(secPerKm / 60), s = Math.round(secPerKm % 60);
@@ -24,10 +26,13 @@ function znPaceLabel(secPerKm) {
     return m + '′' + String(s).padStart(2, '0') + '″/km';
 }
 
-/* 区间边界值格式化（按指标口径）；缺测→—。 */
+/* 区间边界值格式化（按指标口径）；缺测→—。
+   单位口径（r73 定）：hr＝bpm，pace＝**min/km**——与 `track_map._derive_pace`（逐点配速 min/km）、
+   `zone_analysis` 头部契约、`znZoneDefs().unit` 三处同源。`znPaceLabel` 入参是秒/公里，
+   故此处必须 ×60 换算：此前把 min/km 直接当秒/公里喂进去，6 min/km 会显示成 0′06″/km。 */
 function znFmtValue(value, fmt) {
     if (value == null || !Number.isFinite(value)) return '—';
-    if (fmt === 'pace') return znPaceLabel(value);
+    if (fmt === 'pace') return znPaceLabel(value * 60);
     if (fmt === 'int') return String(Math.round(value));
     return String(Math.round(value * 10) / 10);
 }
@@ -218,12 +223,96 @@ function znRenderTrend(host, trend, def, opts) {
     return { segments: out, anyData: out.some(function (s) { return s.hasData; }) };
 }
 
+/* ── 本人近期分布（r73 录入引导）────────────────────────────────────────────
+   命题：阈值必须由本人定义，但没有依据就填不出这串数字——生产 zone_thresholds 实测
+   0 行，区间分析与教练建议整体空转。这里只做**描述性统计**帮用户判断该填哪些数，
+   绝不产出边界候选、不预填、不评分、不诊断（契约见 zone_analysis.py 头部）。        */
+var ZN_GUIDE_WINDOW_DAYS = 90;
+var ZN_GUIDE_MIN_SAMPLES = 5;
+
+/* 分位数（线性插值口径）：只收有限正数，剔除 null/undefined/''/NaN/Infinity/布尔/≤0——
+   与后端 `_valid`「缺测不补零、不插值」同伦理。升序后按 idx=(n-1)*p/100 取插值；
+   n=0 只返回 {n:0}，不编造分位。points 默认 [10,25,50,75,90]。 */
+function znPercentiles(values, points) {
+    var pts = points || [10, 25, 50, 75, 90];
+    var v = [];
+    (values || []).forEach(function (x) {
+        if (x == null || x === '' || typeof x === 'boolean') return;
+        var n = Number(x);
+        if (Number.isFinite(n) && n > 0) v.push(n);
+    });
+    v.sort(function (a, b) { return a - b; });
+    var out = { n: v.length };
+    if (!v.length) return out;
+    out.min = v[0];
+    out.max = v[v.length - 1];
+    pts.forEach(function (p) {
+        var idx = (v.length - 1) * p / 100, lo = Math.floor(idx), hi = Math.ceil(idx);
+        out['p' + p] = lo === hi ? v[lo] : v[lo] + (v[hi] - v[lo]) * (idx - lo);
+    });
+    return out;
+}
+
+/* 汇总本人窗口内分布。输入＝/api/running/activities 的 rows。
+   心率取 avg_hr（bpm）；配速由 duration_s*1000/(distance_m*60) 推 **min/km**
+   （与 _derive_pace 同单位，故与阈值边界可直接对照）。start_time 不可解析、落在窗口外、
+   指标缺测分别计数。opts：{days, min_samples, now}（now 仅供测试注入，默认当前时间）。 */
+function znGuideSummary(activities, opts) {
+    opts = opts || {};
+    var days = opts.days || ZN_GUIDE_WINDOW_DAYS;
+    var minSamples = opts.min_samples || ZN_GUIDE_MIN_SAMPLES;
+    var nowMs = (opts.now == null ? Date.now() : opts.now);
+    var cutoff = nowMs - days * 86400000;
+    var hrs = [], paces = [];
+    var skipped = { bad_time: 0, out_of_window: 0, no_hr: 0, no_pace: 0 };
+    (activities || []).forEach(function (a) {
+        if (!a) return;
+        var t = Date.parse(a.start_time);
+        if (!Number.isFinite(t)) { skipped.bad_time += 1; return; }
+        if (t < cutoff) { skipped.out_of_window += 1; return; }
+        if (typeof a.avg_hr === 'boolean' || a.avg_hr == null || a.avg_hr === '') skipped.no_hr += 1;
+        else { var h = Number(a.avg_hr); if (Number.isFinite(h) && h > 0) hrs.push(h); else skipped.no_hr += 1; }
+        var d = Number(a.distance_m), s = Number(a.duration_s);
+        if (Number.isFinite(d) && Number.isFinite(s) && d > 0 && s > 0) paces.push(s * 1000 / (d * 60));
+        else skipped.no_pace += 1;
+    });
+    var hr = znPercentiles(hrs), pace = znPercentiles(paces);
+    hr.enough = hr.n >= minSamples;
+    pace.enough = pace.n >= minSamples;
+    return { window_days: days, min_samples: minSamples, hr: hr, pace: pace, skipped: skipped };
+}
+
+/* 分布文案行（纯文本，读屏友好）。样本不足必须明说不足，不许硬算分位。 */
+function znGuideLines(summary) {
+    if (!summary) return [];
+    var w = summary.window_days, min = summary.min_samples, out = [];
+    var hr = summary.hr || {}, pace = summary.pace || {};
+    if (hr.enough) {
+        out.push('心率（近 ' + w + ' 天，' + hr.n + ' 条有效）：中位 ' + Math.round(hr.p50) +
+            ' · p75 ' + Math.round(hr.p75) + ' · p90 ' + Math.round(hr.p90) + ' bpm');
+    } else {
+        out.push('心率：窗口内有效样本 ' + (hr.n || 0) + ' 条，少于 ' + min + ' 条，不显示分位（小样本会误导）。');
+    }
+    if (pace.enough) {
+        out.push('配速（近 ' + w + ' 天，' + pace.n + ' 条有效）：中位 ' + znPaceLabel(pace.p50 * 60) +
+            ' · p75 ' + znPaceLabel(pace.p75 * 60) + ' · p90 ' + znPaceLabel(pace.p90 * 60));
+    } else {
+        out.push('配速：窗口内有效样本 ' + (pace.n || 0) + ' 条，少于 ' + min + ' 条，不显示分位。');
+    }
+    var sk = summary.skipped || {};
+    out.push('剔除不计：缺心率 ' + (sk.no_hr || 0) + ' · 缺距离或时长 ' + (sk.no_pace || 0) +
+        ' · 窗口外 ' + (sk.out_of_window || 0) + ' · 时间无法解析 ' + (sk.bad_time || 0));
+    return out;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         ZN_NO_DATA: ZN_NO_DATA, ZN_NO_THRESHOLD_HINT: ZN_NO_THRESHOLD_HINT, ZN_NO_METRICS_HINT: ZN_NO_METRICS_HINT,
+        ZN_GUIDE_WINDOW_DAYS: ZN_GUIDE_WINDOW_DAYS, ZN_GUIDE_MIN_SAMPLES: ZN_GUIDE_MIN_SAMPLES,
         znZoneDefs: znZoneDefs, znPaceLabel: znPaceLabel, znFmtValue: znFmtValue, znDuration: znDuration,
         znStackSegments: znStackSegments, znStackAria: znStackAria, znThresholdLabel: znThresholdLabel,
         znParseBoundaries: znParseBoundaries, znTrendSeries: znTrendSeries,
+        znPercentiles: znPercentiles, znGuideSummary: znGuideSummary, znGuideLines: znGuideLines,
         znEl: znEl, znRenderStack: znRenderStack, znLinePath: znLinePath, znRenderTrend: znRenderTrend
     };
 }

@@ -302,7 +302,9 @@ def make_blueprint(store, ack_enabled=False):
                 return jsonify(error='文件无时间戳：请在表单提供 start_time（含时区）'), 400
             activity['start_time'] = request.form['start_time']
         try:
-            row, created = store.add(g.current_user['id'], activity, laps)
+            # 契约：store.add 新建行即外推事件（见 webhook 首版提交说明）。
+            # 漏传 app 会让本入口静默不通知——r70 只修了 Garmin 侧，上传入口是残留漏口。
+            row, created = store.add(g.current_user['id'], activity, laps, app=current_app)
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         if created and (current_app.config['TRACK_MAP_ENABLED'] or current_app.config['FACET_CHARTS_ENABLED']
@@ -707,7 +709,7 @@ def make_blueprint(store, ack_enabled=False):
         if not isinstance(data, dict):
             return jsonify(error='请求体无效'), 400
         try:
-            row, created = store.add_manual(g.current_user['id'], _manual_payload(data))
+            row, created = store.add_manual(g.current_user['id'], _manual_payload(data), app=current_app)
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         return jsonify(activity=row, evidence_status=MANUAL_EVIDENCE, score=None, duplicate=not created), 201 if created else 200

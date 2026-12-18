@@ -61,7 +61,7 @@ def _resolve_fallback():
         return env if os.path.exists(env) else None
     if os.path.exists("/opt/google/chrome/chrome"):
         return None  # 真实 Chrome 在位：保持 channel='chrome' 原生语义
-    base = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or os.path.expanduser("~/.cache/ms-playwright")
+    base = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or "/opt/data/.cache/ms-playwright"
 
     def _rev(path):
         m = re.search(r"chromium-(\d+)$", path)

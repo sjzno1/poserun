@@ -133,9 +133,13 @@ test('fcPaceLabel：秒/公里→m:ss /km；缺测/非正→—；60 秒进位',
     assert.equal(m.fcPaceLabel(NaN), '—');
 });
 
-test('fcTickLabel：pace/int/num 口径；缺测—', () => {
+test('fcTickLabel：pace 入参单位＝min/km（r73 定口径）；int/num 口径；缺测—', () => {
     const m = loadPure();
-    assert.equal(m.fcTickLabel(360, 'pace'), '6′00″/km');
+    // 样本与阈值同为 min/km（_derive_pace），fcPaceLabel 要秒/公里 → 刻度必须 ×60。
+    // 少乘 60 时生产真实值 7.5–156 min/km 会显示成 0′08″–2′37″/km（活动 95 实测复现）。
+    assert.equal(m.fcTickLabel(6, 'pace'), '6′00″/km');
+    assert.equal(m.fcTickLabel(5.5, 'pace'), '5′30″/km');
+    assert.equal(m.fcTickLabel(156.582, 'pace'), '156′35″/km');
     assert.equal(m.fcTickLabel(145.4, 'int'), '145');
     assert.equal(m.fcTickLabel(12.34, 'num'), '12.3');
     assert.equal(m.fcTickLabel(null, 'int'), '—');

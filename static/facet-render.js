@@ -37,7 +37,7 @@ function fcXMax(samples) {
     return m;
 }
 
-/* 配速 min/km（秒/公里）→ m:ss /km；缺测→—。 */
+/* 入参＝秒/公里 → m:ss /km；缺测→—。本函数不吃 min/km，调用方须 ×60（见 fcTickLabel）。 */
 function fcPaceLabel(secPerKm) {
     if (secPerKm == null || !Number.isFinite(secPerKm) || secPerKm <= 0) return '—';
     var m = Math.floor(secPerKm / 60), s = Math.round(secPerKm % 60);
@@ -45,10 +45,13 @@ function fcPaceLabel(secPerKm) {
     return m + '′' + String(s).padStart(2, '0') + '″/km';
 }
 
-/* 纵轴刻度值格式化（按指标口径）。 */
+/* 纵轴刻度值格式化（按指标口径）。
+   pace 样本与阈值同为 **min/km**（`track_map._derive_pace`、`fcFacetDefs().unit` 同源），
+   而 `fcPaceLabel` 入参是秒/公里，故此处 ×60。此前少乘 60：生产真实 7.5–156 min/km
+   被显示成 0′08″–2′37″/km（r73 用活动 95/94 的 samples_json 实测复现）。 */
 function fcTickLabel(value, fmt) {
     if (value == null || !Number.isFinite(value)) return '—';
-    if (fmt === 'pace') return fcPaceLabel(value);
+    if (fmt === 'pace') return fcPaceLabel(value * 60);
     if (fmt === 'int') return String(Math.round(value));
     return String(Math.round(value * 10) / 10);
 }

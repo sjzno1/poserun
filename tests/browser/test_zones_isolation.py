@@ -1,6 +1,7 @@
 """P2 缺口批切片⑥ 区间浏览器隔离＋真实 DOM 渲染：堆叠条/趋势内联 SVG 必须真 append 进 DOM、
 缺测/缺阈值占位不补零、owner 隔离、?owner= 伪造无效、阈值 owner 隔离、ZONES_ENABLED 关/开两态。AGPL-3.0"""
 import json
+import re
 from threading import Thread
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
@@ -119,7 +120,10 @@ def test_zones_page_renders_stacked_bars_and_device_trend(tmp_path):
             aid1 = import_gpx(page, base, gpx_metrics(), 'run1.gpx')
             aid2 = import_gpx(page, base, gpx_metrics(hour=1), 'run2.gpx')   # 不同内容同来源/设备 → 趋势可连线
             save_threshold(page, base, 'hr', [120, 140, 160])
-            save_threshold(page, base, 'pace', [300, 360, 420])
+            # 配速边界单位＝min/km（与 track_map._derive_pace 同源）。旧 fixture 用 [300,360,420]
+            # 是秒/公里，而 gpx speed=3.0m/s 推导出 5.5556 min/km → 全部样本落「低于首界」，
+            # 堆叠条只有一格有值，分类逻辑其实从未被跑到（r73 发现的测试数据缺陷）。
+            save_threshold(page, base, 'pace', [5.0, 6.0, 7.0])
             page.goto(base + '/activities.html')
             page.wait_for_selector('#activitiesList li a')
             expect(page.locator(f'a.rm-zones-link[href="/activity-zones?id={aid2}"]')).to_have_count(1)
@@ -132,7 +136,16 @@ def test_zones_page_renders_stacked_bars_and_device_trend(tmp_path):
             expect(page.locator('#hrStack rect.zn-seg').first).to_be_visible()
             hr_text = page.locator('#hrStack').inner_text()
             assert 'bpm' in hr_text and '未知' in hr_text             # 单位邻接＋未知段不丢弃
+            pace_aria = page.locator('#paceStack svg.zn-stack').get_attribute('aria-label')
             assert 'min/km' in page.locator('#paceStack').inner_text()
+            # ×60 换算在真实浏览器里生效：边界 5/6/7（min/km）应显示 5′00″/6′00″，而非 0′05″/0′06″
+            assert '5′00″/km' in pace_aria and '6′00″/km' in pace_aria, pace_aria
+            assert '0′05″/km' not in pace_aria, pace_aria
+            # 5.5556 min/km 的样本须真落进 ZN2（该段时长非 0），证明分类被跑到而非全落首界之下
+            zn2 = [s for s in pace_aria.split('；') if s.startswith('5′00″/km–6′00″/km')]
+            assert zn2, pace_aria
+            pct = re.search(r'（(\d+)%）', zn2[0])
+            assert pct and int(pct.group(1)) > 0, zn2[0]   # 占比非 0：配速分类真的被跑到（旧 fixture 下恒为 0%）
             expect(page.locator('#zoneSummary')).to_be_visible()
             expect(page.locator('#zoneStatus')).to_have_text('')
             expect(page.locator('body')).to_contain_text('未核验')

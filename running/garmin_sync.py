@@ -221,7 +221,7 @@ def _sync(app, store, uid, vault, enforce, now, fit_download, run):
             if run:
                 run.processing = True
             norm = _normalize(row['mode'], item)
-            _, created = store.add(uid, norm)
+            _, created = store.add(uid, norm, app=app)
             added += int(created)
             if run:
                 run.processing = False
@@ -265,7 +265,7 @@ def _sync(app, store, uid, vault, enforce, now, fit_download, run):
                 continue
             try:
                 status, _reason = import_api_fit(uid, raw, store, flags, garmin_activity_id=aid,
-                                                 enrich=True)
+                                                 enrich=True, app=app)
             except Exception:
                 status = 'failed'
             fit_results.append({'activity_id': aid, 'status': status})

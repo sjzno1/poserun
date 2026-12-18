@@ -410,7 +410,7 @@ def test_real_fit_errors_are_paired_with_their_activity(env, synthetic_fit_laps)
 
 def test_fit_exception_first_line_fails_closed():
     from running.garmin_zip_import import _fit_error_reason
-    secret = 'https://example.invalid/u?token=xyz /Users/person/a a@b.test ' + '139' + '0' * 8 + ' Bearer XYZ'
+    secret = 'https://example.invalid/u?token=xyz /Users/person/a a@b.test 13900000000 Bearer XYZ'
     assert _fit_error_reason(AssertionError(secret)) == '无法解析 FIT：AssertionError'
     assert _fit_error_reason(ValueError('Invalid .FIT File Header\n' + secret)) == (
         '无法解析 FIT：ValueError: Invalid .FIT File Header')

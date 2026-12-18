@@ -470,7 +470,7 @@ class RunningStore:
             return value
         return self._vault().decrypt_text(value)
 
-    def add(self, uid, activity, laps=None):
+    def add(self, uid, activity, laps=None, app=None):
         activity = self._clean_activity(activity)
         with self.conn() as conn:
             row, created = self._add_in_conn(conn, uid, activity)
@@ -482,11 +482,17 @@ class RunningStore:
         # 业务路径零网络 I/O（信号量 acquire_nowait＋daemon 线程投递，见 running/webhook.py）。
         if created and row.get('sport') == 'running' and row.get('source') != 'demo':
             try:
-                from flask import current_app
+                from flask import current_app, has_app_context
                 from . import webhook
-                webhook.deliver(current_app, row, uid)
-            except Exception:  # noqa: BLE001 — 外推失败不得影响活动入库
-                pass
+                if app is None and has_app_context():
+                    app = current_app._get_current_object()
+                if app is None:
+                    webhook.skip_missing_app()
+                else:
+                    webhook.deliver(app, row, uid)
+            except Exception as exc:  # 外推失败不得影响已提交的活动
+                import logging
+                logging.getLogger(__name__).warning('webhook hook: %s', type(exc).__name__)
         return row, created
 
     def _clean_activity(self, activity):
@@ -543,14 +549,15 @@ class RunningStore:
             return [dict(r) for r in conn.execute(
                 'SELECT * FROM laps WHERE user_id=? AND activity_id=? ORDER BY lap_index', (uid, aid))]
 
-    def add_manual(self, uid, payload):
+    def add_manual(self, uid, payload, app=None):
         payload = dict(payload)
         if not str(payload.get('start_time') or '').strip():
             raise ValueError('开始时间必填')
         _check_notes(payload.get('notes'))
         payload['source'] = 'manual'
         payload['sport'] = 'running'
-        return self.add(uid, payload)
+        # app 透传给 add：手工补录同样是「新建行」，必须走同一条外推契约。
+        return self.add(uid, payload, app=app)
 
     def update_manual(self, uid, aid, payload, base_revision=None):
         """手工更正（活动表唯一的用户更正路径，设备来源记录只读）。

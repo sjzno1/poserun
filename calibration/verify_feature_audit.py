@@ -324,7 +324,7 @@ def declared_routes():
 
 def main():
     OUTPUT.mkdir(exist_ok=True)
-    scratch = Path.home()/'.poserun-scratch'
+    scratch = Path.home()/'.hermes/cache/scratch'
     scratch.mkdir(parents=True, exist_ok=True)
     declared = declared_routes()
     result_data: dict = {'checks':[], 'declared_routes':declared}

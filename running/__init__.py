@@ -134,8 +134,11 @@ def register_running(app, data_dir='data', limiter=None):
     app.config.setdefault('WEBHOOK_ALLOW_LAN', os.environ.get('WEBHOOK_ALLOW_LAN') == '1')
     # 启动自检（2026-12-07 断链两月静默事故）：配置生效时后台一次性 TCP 建连，
     # 端点宕/配置错在启动日志与 stats 里留痕；旗标关＝零调用零行为（与投递同纪律）。
+    from running import webhook as _wh_mod
+    # 无条件落一次真值（含关态）：skip_missing_app 靠它区分「配置关闭」与「上下文丢失」，
+    # 若只在开态赋值，关态会沿用上一个 app 的残留值。
+    _wh_mod.note_app(app)
     if app.config.get('WEBHOOK_ENABLED'):
-        from running import webhook as _wh_mod
         _wh_mod.startup_check(app)
     if app.config['GARMIN_ZIP_IMPORT_ENABLED']:
         # 旗标开：请求体上限须容纳导出 ZIP（默认 200MB；生产与 Caddy request_body 协调）。

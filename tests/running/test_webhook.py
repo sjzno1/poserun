@@ -13,6 +13,7 @@
 - 幂等键稳定性。
 全部离线：monkeypatch http.client 连接工厂，不触网、不碰真实 endpoint。
 """
+import io
 import json
 import logging
 import threading
@@ -141,6 +142,126 @@ def _wait_for(predicate, timeout=5.0):
     return True
 
 
+@pytest.fixture
+def local_sink(monkeypatch):
+    import socket
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    received, calls = [], []
+
+    class Sink(BaseHTTPRequestHandler):
+        def do_POST(self):
+            received.append((self.headers, self.rfile.read(int(self.headers['Content-Length']))))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            pass
+
+    # 保留端点策略和 HTTP 实现，只在 TCP 建连处改投本机临时端口。
+    connect = socket.create_connection
+    with HTTPServer(('127.0.0.1', 0), Sink) as server:
+        def local_connect(address, *args, **kwargs):
+            calls.append(threading.current_thread().name)
+            return connect(('127.0.0.1', server.server_port), *args, **kwargs)
+
+        monkeypatch.setattr(socket, 'create_connection', local_connect)
+        worker = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+        worker.start()
+        try:
+            webhook._reset_stats()
+            yield received, calls
+        finally:
+            server.shutdown()
+            worker.join(5)
+            assert not worker.is_alive()
+
+
+def _thread_add(owner_app, **kwargs):
+    from flask import has_app_context
+    store = owner_app.extensions['running_store']
+    result = []
+
+    def add():
+        assert not has_app_context()
+        result.append(store.add(1, dict(start_time='2026-12-01T08:00:00+08:00', sport='running',
+                                        source='garmin_api', distance_m=5000, duration_s=1800), **kwargs))
+
+    worker = threading.Thread(target=add)
+    worker.start()
+    worker.join(10)
+    assert not worker.is_alive()
+    (row, created), = result
+    assert created and store.activity(1, row['id'])['sport'] == 'running'
+    return row
+
+
+def test_thread_explicit_app(tmp_path, local_sink):
+    import hmac
+    received, calls = local_sink
+    app = make_app(tmp_path)
+    row = _thread_add(app, app=app)
+    assert _wait_for(lambda: webhook.stats()['ok'] == 1 and _no_threads_yet())
+    assert calls == ['running-webhook']
+    (headers, body), = received
+    expected = 'sha256=' + hmac.digest(SECRET.encode(), body, 'sha256').hex()
+    assert hmac.compare_digest(headers['X-Poserun-Signature'], expected)
+    assert headers['X-Poserun-Event'] == 'activity.completed'
+    assert json.loads(body) == build_event(row, 1, row['imported_at'])
+    s = webhook.stats()
+    assert s['dispatched'] == 1 and s['fail'] == s['skipped'] == 0
+    print('positive sink=%d dispatched=%d ok=%d signature=valid persisted=True' %
+          (len(received), s['dispatched'], s['ok']))
+
+
+def test_skip_silent_when_disabled(tmp_path, local_sink, caplog):
+    """关态收口降噪：旗标关闭时缺 app 上下文，既不记 WARNING 也不计 skipped。
+
+    与 test_thread_missing_app 成对锁语义——开态必须记（那是真缺陷信号：有条入库
+    路径没把 app 传下来），关态必须静默（那是管理员的正常配置）。混在一桶里等于
+    让 /api/health 的 skipped 失去告警价值。
+    """
+    app = make_app(tmp_path, WEBHOOK_ENABLED=False)
+    with caplog.at_level(logging.WARNING, logger='running.webhook'):
+        _thread_add(app)
+    s = webhook.public_stats()
+    assert s['dispatched'] == 0 and s['ok'] == 0 and s['skipped'] == 0
+    noisy = [r for r in caplog.record_tuples if 'missing app context' in r[2]]
+    assert not noisy, f'关态不应告警：{noisy}'
+    print('off-state skipped=%d warnings=0 persisted=True' % s['skipped'])
+
+
+def test_thread_missing_app(tmp_path, local_sink, caplog):
+    from unittest.mock import patch
+    received, calls = local_sink
+    app = make_app(tmp_path)
+    with patch.object(webhook, 'deliver') as deliver:
+        _thread_add(app)
+    deliver.assert_not_called()
+    assert not received and not calls and _no_threads_yet()
+    s = webhook.public_stats()
+    assert s == dict(dispatched=0, ok=0, fail=0, dropped=0, rejected=0, skipped=1, last_fail='')
+    message = 'webhook skipped: missing app context'
+    assert (webhook.log.name, logging.WARNING, message) in caplog.record_tuples
+    print('negative sink=%d connections=%d skipped=%d persisted=True warning=%s' %
+          (len(received), len(calls), s['skipped'], message))
+
+
+def test_thread_start_failure(tmp_path, caplog):
+    from unittest.mock import patch
+    app = make_app(tmp_path)
+    slots = threading.BoundedSemaphore(1)
+    base = webhook.stats()
+    with patch.object(webhook, '_slots', slots), patch.object(
+            threading.Thread, 'start', side_effect=RuntimeError('private detail')):
+        assert import_activity(app)[1]
+    assert slots.acquire(blocking=False)
+    s = webhook.stats()
+    assert s['fail'] == base['fail'] + 1 and s['last_fail'] == 'RuntimeError'
+    assert s['dispatched'] == base['dispatched']
+    assert (webhook.log.name, logging.WARNING, 'webhook dispatch: RuntimeError') in caplog.record_tuples
+    assert 'private detail' not in caplog.text
+
+
 def test_deliver_sends_valid_signature_and_payload(monkeypatch, tmp_path):
     Fake = patch_conn(monkeypatch)
     app = make_app(tmp_path)
@@ -205,9 +326,15 @@ def _no_threads_yet():
 
 
 def test_disabled_flag_zero_side_effect(monkeypatch, tmp_path):
+    from unittest.mock import patch
     patch_conn(monkeypatch)
     app = make_app(tmp_path, WEBHOOK_ENABLED=False)
-    row, created = import_activity(app)
+    base = webhook.stats()
+    with patch.object(threading, 'Thread') as worker, patch.object(webhook, '_post_once') as post:
+        row, created = import_activity(app)
+    worker.assert_not_called()
+    post.assert_not_called()
+    assert webhook.stats() == base and not FakeHTTPConnection.instances
     assert created  # 活动正常入库，webhook 完全不调用
     assert _no_threads_yet()
 
@@ -232,7 +359,10 @@ def test_demo_source_filtered(monkeypatch, tmp_path):
     """源记录过滤：demo 数据不外推（与分享卡拒绝 demo 同口径）。"""
     patch_conn(monkeypatch)
     app = make_app(tmp_path)
-    row, created = import_activity(app, source='demo')
+    from unittest.mock import patch
+    with patch.object(webhook, 'deliver') as deliver:
+        row, created = import_activity(app, source='demo')
+    deliver.assert_not_called()
     assert created  # 入库正常
     assert _no_threads_yet()
     assert len(FakeHTTPConnection.instances) == 0
@@ -242,7 +372,10 @@ def test_non_running_sport_filtered(monkeypatch, tmp_path):
     """源记录过滤：非跑步活动不外推。"""
     patch_conn(monkeypatch)
     app = make_app(tmp_path)
-    row, created = import_activity(app, sport='cycling')
+    from unittest.mock import patch
+    with patch.object(webhook, 'deliver') as deliver:
+        row, created = import_activity(app, sport='cycling')
+    deliver.assert_not_called()
     assert created
     assert _no_threads_yet()
     assert len(FakeHTTPConnection.instances) == 0
@@ -300,7 +433,10 @@ def test_saturated_slots_drop_without_blocking(monkeypatch, tmp_path):
     for _ in range(webhook.MAX_CONCURRENT):
         assert webhook._slots.acquire(blocking=False)
     app = make_app(tmp_path)
+    base = webhook.stats()
     row, created = import_activity(app)
+    assert webhook.stats() == dict(base, dropped=base['dropped'] + 1)
+    assert not FakeHTTPConnection.instances
     assert created  # 业务正常返回（丢弃不阻塞）
     assert _no_threads_yet()  # 饱和时不起线程
     for _ in range(webhook.MAX_CONCURRENT):
@@ -543,7 +679,7 @@ def test_stats_counts_failure_types_and_privacy(monkeypatch, tmp_path):
     try:
         class Refused(Fake):
             def request(self, *a, **kw):
-                raise ConnectionRefusedError('192.168.1.40 refused /secret-path')
+                raise ConnectionRefusedError('192.168.9.99 refused /secret-path')
         monkeypatch.setattr(webhook.http.client, 'HTTPConnection', Refused)
         app = make_app(tmp_path)
         base = webhook.stats()
@@ -671,7 +807,7 @@ def test_health_webhook_privacy(health_samples):
     for marker in (LAN_URL, '192.168.1.50', '/hook', 'private-error-detail', SECRET):
         assert marker.encode() not in on
     assert json.loads(on)['webhook'] == dict(dispatched=3, ok=2, fail=1, dropped=0,
-                                             rejected=0, last_fail='other')
+                                             rejected=0, skipped=1, last_fail='other')
 
 
 if __name__ == '__main__':
@@ -702,8 +838,46 @@ if __name__ == '__main__':
         if enabled:
             # 注册已结束，仅注入模拟快照，不启动探测或投递。
             app.config.update(WEBHOOK_ENABLED=True, WEBHOOK_ENDPOINT=LAN_URL, WEBHOOK_SECRET=SECRET)
-            webhook.STATS.update(dispatched=3, ok=2, fail=1, endpoint=LAN_URL,
+            webhook.STATS.update(dispatched=3, ok=2, fail=1, skipped=1, endpoint=LAN_URL,
                                  last_fail='private-error-detail ' + LAN_URL)
         response = client.get('/api/health')
         assert response.status_code == 200
         Path(name).write_bytes(response.data)
+
+
+def test_upload_mouth_dispatches(tmp_path, local_sink):
+    """上传入口（POST /api/running/activities/import）新建行必须外推。
+
+    契约来自 webhook 首版提交说明：「一次跑步活动完成（store.add 新建行）后」发事件，
+    并非只限佳明同步。r70 修的是 Garmin worker 侧，此入口曾漏传 app —— 用户手动
+    传 GPX/TCX/FIT 后永远收不到通知，且不报错，只在开态留一个 skipped 计数。
+    """
+    received, calls = local_sink
+    app = make_app(tmp_path, TRACK_MAP_ENABLED=False, FACET_CHARTS_ENABLED=False, ZONES_ENABLED=False)
+    resp = app.test_client().post('/api/running/activities/import',
+                                  data={'file': (io.BytesIO('<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="poserun-test" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>r72</name><trkseg><trkpt lat="39.900" lon="116.400"><ele>40</ele><time>2026-12-16T08:00:00Z</time></trkpt><trkpt lat="39.910" lon="116.410"><ele>44</ele><time>2026-12-16T08:10:00Z</time></trkpt><trkpt lat="39.920" lon="116.420"><ele>48</ele><time>2026-12-16T08:20:00Z</time></trkpt></trkseg></trk></gpx>'.encode()), 'r72.gpx')},
+                                  content_type='multipart/form-data')
+    assert resp.status_code == 201, resp.get_json()
+    assert _wait_for(lambda: webhook.stats()['ok'] == 1), webhook.stats()
+    s = webhook.stats()
+    assert (s['dispatched'], s['skipped'], s['fail']) == (1, 0, 0), s
+    assert calls == ['running-webhook']
+    print('upload mouth dispatched=%d ok=%d skipped=%d' % (s['dispatched'], s['ok'], s['skipped']))
+
+
+def test_manual_entry_mouth_dispatches(tmp_path, local_sink):
+    """手工补录入口（POST /api/running/activities）走 add_manual，同样必须外推。
+
+    store.add_manual 曾把 add 调用写成不带 app —— 手工补的活动是「新建行」，
+    按契约要发通知；漏传等于这条用户可见路径静默失效。
+    """
+    received, calls = local_sink
+    app = make_app(tmp_path, MANUAL_ENTRY_ENABLED=True)
+    resp = app.test_client().post('/api/running/activities',
+                                  json={'start_time': '2026-12-16T07:30:00+08:00',
+                                        'distance_km': 6.5, 'duration_min': 40})
+    assert resp.status_code == 201, resp.get_json()
+    assert _wait_for(lambda: webhook.stats()['ok'] == 1), webhook.stats()
+    s = webhook.stats()
+    assert (s['dispatched'], s['skipped'], s['fail']) == (1, 0, 0), s
+    print('manual mouth dispatched=%d ok=%d skipped=%d' % (s['dispatched'], s['ok'], s['skipped']))
